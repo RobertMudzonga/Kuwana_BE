@@ -244,6 +244,11 @@ export const watchService = {
       select: { id: true, reference: true, amountUsd: true, status: true, createdAt: true, seller: { select: { businessName: true } } },
       take: 50,
     });
+    const buyerWithdrawalsWaiting = await prisma.walletWithdrawal.findMany({
+      where: { status: 'REQUESTED', createdAt: { lt: new Date(now.getTime() - WATCH_RULES.withdrawalWaitingAfterMs) } },
+      select: { id: true, reference: true, amountUsd: true, phone: true },
+      take: 50,
+    });
     const withdrawalsWaiting = await prisma.driverWithdrawal.findMany({
       where: { status: 'REQUESTED', createdAt: { lt: new Date(now.getTime() - WATCH_RULES.withdrawalWaitingAfterMs) } },
       select: { id: true, amountUsd: true, createdAt: true, driver: { select: { user: { select: { profile: { select: { fullName: true } } } } } } },
@@ -313,10 +318,14 @@ export const watchService = {
       },
       {
         key: 'withdrawals-waiting', severity: 'medium' as const,
-        label: 'Driver withdrawals waiting more than 2 days',
-        hint: 'Pay them in Drivers',
-        count: withdrawalsWaiting.length, amountUsd: sum(withdrawalsWaiting.map((w) => w.amountUsd)),
-        items: withdrawalsWaiting.map((w) => ({ id: w.id, title: w.driver.user.profile?.fullName ?? 'Driver', detail: `$${Number(w.amountUsd).toFixed(2)}` })),
+        label: 'Withdrawals waiting more than 2 days',
+        hint: 'Pay them in the payout queue',
+        count: withdrawalsWaiting.length + buyerWithdrawalsWaiting.length,
+        amountUsd: sum([...withdrawalsWaiting, ...buyerWithdrawalsWaiting].map((w) => w.amountUsd)),
+        items: [
+          ...withdrawalsWaiting.map((w) => ({ id: w.id, title: `Driver · ${w.driver.user.profile?.fullName ?? 'Driver'}`, detail: `$${Number(w.amountUsd).toFixed(2)}` })),
+          ...buyerWithdrawalsWaiting.map((w) => ({ id: w.id, title: `Buyer · ${w.reference}`, detail: `$${Number(w.amountUsd).toFixed(2)} to ${w.phone}` })),
+        ],
       },
       {
         key: 'stuck-payments', severity: 'low' as const,

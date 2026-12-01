@@ -21,6 +21,8 @@ const config: Config = {
   coverageReporters: ['text', 'lcov'],
   verbose: true,
   testTimeout: 30000,
+  // Removes reviews, inbox entries and alerts left pointing at deleted test rows
+  globalTeardown: '<rootDir>/tests/helpers/teardown.ts',
 };
 
 export default config;

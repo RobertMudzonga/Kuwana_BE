@@ -90,6 +90,21 @@ router.get('/products/:idOrSlug/reviews', validate(z.object({ page: z.coerce.num
   successResponse(res, await reviewsService.forProduct(req.params.idOrSlug, Number(req.query.page) || 1));
 });
 
+/** GET /catalog/admin/reviews?type=product|store&filter=all|low|hidden&page= — browse reviews */
+router.get('/admin/reviews', authenticate, requireAdmin, validate(z.object({
+  type: z.enum(['product', 'store']).default('product'),
+  filter: z.enum(['all', 'low', 'hidden']).default('all'),
+  page: z.coerce.number().int().min(1).default(1),
+}), 'query'), async (req: Request, res: Response) => {
+  const q = req.query as unknown as { type: 'product' | 'store'; filter: 'all' | 'low' | 'hidden'; page: number };
+  successResponse(res, await reviewsService.adminList(q.type, q.filter, q.page));
+});
+
+/** PATCH /catalog/admin/store-reviews/:id { hidden } — hide a store/driver review */
+router.patch('/admin/store-reviews/:id', authenticate, requireAdmin, validate(z.object({ hidden: z.boolean() })), auditLog({ action: 'REVIEW_MODERATED', targetType: 'MarketReview', targetIdParam: 'id' }), async (req: Request, res: Response) => {
+  successResponse(res, await reviewsService.setStoreReviewHidden(req.params.id, req.body.hidden), req.body.hidden ? 'Review hidden' : 'Review shown');
+});
+
 /** PATCH /catalog/admin/reviews/:id { hidden } — hide an abusive review (the average follows) */
 router.patch('/admin/reviews/:id', authenticate, requireAdmin, validate(z.object({ hidden: z.boolean() })), auditLog({ action: 'REVIEW_MODERATED', targetType: 'ProductReview', targetIdParam: 'id' }), async (req: Request, res: Response) => {
   successResponse(res, await reviewsService.setHidden(req.params.id, req.body.hidden), req.body.hidden ? 'Review hidden' : 'Review shown');

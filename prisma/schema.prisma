@@ -205,6 +205,7 @@ enum AuditAction {
   PAYOUT_HOLD_UPDATED
   REFUND_MARKED_PAID
   REVIEW_MODERATED
+  WALLET_WITHDRAWAL_UPDATED
 }
 
 // ── Marketplace enums ───────────────────────────────
@@ -2208,6 +2209,8 @@ model MarketReview {
   driverId      String?  @map("driver_id")
   driverRating  Int?     @map("driver_rating")
   comment       String?
+  /// Hidden by an admin; excluded from the store page and the averages
+  isHidden      Boolean  @default(false) @map("is_hidden")
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@index([sellerId, createdAt])
@@ -2246,4 +2249,42 @@ model Notification {
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+/// A catalog product a buyer saved (the older Favourite table holds food & service listings)
+model ProductFavourite {
+  userId    String   @map("user_id")
+  productId String   @map("product_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([userId, productId])
+  @@index([userId, createdAt])
+  @@map("product_favourites")
+}
+
+enum WalletWithdrawalStatus {
+  REQUESTED
+  PAID
+  REJECTED
+}
+
+/// A buyer cashing out store credit. The amount leaves the wallet on request and goes back if rejected.
+model WalletWithdrawal {
+  id          String                 @id @default(uuid())
+  reference   String                 @unique
+  userId      String                 @map("user_id")
+  amountUsd   Decimal                @map("amount_usd") @db.Decimal(12, 2)
+  /// ECOCASH, ONEMONEY or INNBUCKS
+  method      String
+  phone       String
+  status      WalletWithdrawalStatus @default(REQUESTED)
+  externalRef String?                @map("external_ref")
+  note        String?
+  handledById String?                @map("handled_by_id")
+  handledAt   DateTime?              @map("handled_at")
+  createdAt   DateTime               @default(now()) @map("created_at")
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("wallet_withdrawals")
 }

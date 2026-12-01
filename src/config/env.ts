@@ -107,6 +107,8 @@ const envSchema = z.object({
 
   // Error Tracking (Sentry)
   SENTRY_DSN: z.string().optional(),
+  /// Who sends payouts: 'manual' (finance pays and records the reference) until a provider is integrated
+  PAYOUT_PROVIDER: z.string().default('manual'),
   /// Serve Swagger docs at /api/v1/docs in production too
   API_DOCS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 

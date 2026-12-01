@@ -1,4 +1,6 @@
 import { ApprovalStatus, Prisma } from '@prisma/client';
+import { reviewsService } from '../market/reviews.service';
+import { currencyService, money } from '../currency/currency.service';
 import prisma from '../../lib/prisma';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../middleware/error.middleware';
 import { buyBoxService } from '../catalog/buybox.service';
@@ -107,6 +109,43 @@ export class SellersService {
       ratingCount: s.ratingCount,
       activeOffers: s._count.offers,
       memberSince: s.createdAt,
+      branches: (await prisma.storeBranch.findMany({
+        where: { sellerId: s.id, isActive: true },
+        select: { id: true, name: true, suburb: { select: { name: true } }, isPaused: true, city: { select: { name: true } } },
+        orderBy: { name: 'asc' },
+      })).map((b) => ({ id: b.id, name: b.name, area: [b.suburb?.name, b.city?.name].filter(Boolean).join(', '), isPaused: b.isPaused })),
+      reviews: await reviewsService.forStore(s.id, 5),
+    };
+  }
+
+  /** Public: what this store sells, at its own price */
+  async storeProducts(slug: string, page = 1, limit = 24) {
+    const s = await prisma.sellerProfile.findFirst({ where: { slug, kycStatus: 'APPROVED' }, select: { id: true } });
+    if (!s) throw new NotFoundError('Seller');
+    const where: Prisma.OfferWhereInput = { sellerId: s.id, isActive: true, stockQty: { gt: 0 }, product: { status: 'ACTIVE' } };
+    const [rows, total, rate] = await Promise.all([
+      prisma.offer.findMany({
+        where,
+        orderBy: [{ product: { ratingCount: 'desc' } }, { createdAt: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+        distinct: ['productId'],
+        select: {
+          id: true, priceUsd: true, listPriceUsd: true,
+          product: { select: { id: true, slug: true, title: true, ratingAvg: true, ratingCount: true, brand: { select: { name: true } }, images: { select: { url: true }, orderBy: { sortOrder: 'asc' }, take: 1 } } },
+        },
+      }),
+      prisma.offer.findMany({ where, distinct: ['productId'], select: { productId: true } }).then((r) => r.length),
+      currencyService.getUsdToZwg(),
+    ]);
+    return {
+      total,
+      items: rows.map((o) => ({
+        offerId: o.id, productId: o.product.id, slug: o.product.slug, title: o.product.title, brand: o.product.brand?.name ?? null,
+        image: o.product.images[0]?.url ?? null, priceUsd: o.priceUsd.toNumber(),
+        price: money(o.priceUsd, rate), listPrice: o.listPriceUsd ? money(o.listPriceUsd, rate) : null,
+        ratingAvg: o.product.ratingAvg, ratingCount: o.product.ratingCount,
+      })),
     };
   }
 

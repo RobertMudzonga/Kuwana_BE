@@ -33,11 +33,11 @@ const firstNameAndInitial = (full?: string | null) => {
 
 async function recompute(tx: Tx, ids: { sellerIds: string[]; driverIds: string[]; productIds: string[] }) {
   for (const sellerId of new Set(ids.sellerIds)) {
-    const a = await tx.marketReview.aggregate({ where: { sellerId }, _avg: { storeRating: true }, _count: { _all: true } });
+    const a = await tx.marketReview.aggregate({ where: { sellerId, isHidden: false }, _avg: { storeRating: true }, _count: { _all: true } });
     await tx.sellerProfile.update({ where: { id: sellerId }, data: { ratingAvg: round1(a._avg.storeRating), ratingCount: a._count._all } });
   }
   for (const driverId of new Set(ids.driverIds)) {
-    const a = await tx.marketReview.aggregate({ where: { driverId, driverRating: { not: null } }, _avg: { driverRating: true }, _count: { driverRating: true } });
+    const a = await tx.marketReview.aggregate({ where: { driverId, driverRating: { not: null }, isHidden: false }, _avg: { driverRating: true }, _count: { driverRating: true } });
     await tx.driverProfile.update({ where: { id: driverId }, data: { ratingAvg: round1(a._avg.driverRating), ratingCount: a._count.driverRating } });
   }
   for (const productId of new Set(ids.productIds)) await recomputeProduct(tx, productId);
@@ -165,5 +165,68 @@ export const reviewsService = {
       await recomputeProduct(tx, r.productId);
       return { id: r.id, isHidden: r.isHidden };
     });
+  },
+
+  /** Admin: hide or show a store/driver review; both averages follow */
+  async setStoreReviewHidden(reviewId: string, hidden: boolean) {
+    return prisma.$transaction(async (tx) => {
+      const r = await tx.marketReview.update({ where: { id: reviewId }, data: { isHidden: hidden } });
+      await recompute(tx, { sellerIds: [r.sellerId], driverIds: r.driverId ? [r.driverId] : [], productIds: [] });
+      return { id: r.id, isHidden: r.isHidden };
+    });
+  },
+
+  /** Public: a store's recent reviews that have a comment */
+  async forStore(sellerId: string, limit = 10) {
+    const rows = await prisma.marketReview.findMany({
+      where: { sellerId, isHidden: false, comment: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    const users = await prisma.userProfile.findMany({ where: { userId: { in: rows.map((r) => r.userId) } }, select: { userId: true, fullName: true } });
+    return rows.map((r) => ({ id: r.id, rating: r.storeRating, comment: r.comment, createdAt: r.createdAt, author: firstNameAndInitial(users.find((u) => u.userId === r.userId)?.fullName) }));
+  },
+
+  /** Admin: browse reviews, newest first. filter: all | low (1–2 stars) | hidden */
+  async adminList(type: 'product' | 'store', filter: 'all' | 'low' | 'hidden', page = 1, limit = 30) {
+    const skip = (page - 1) * limit;
+    if (type === 'product') {
+      const where: Prisma.ProductReviewWhereInput = filter === 'hidden' ? { isHidden: true } : filter === 'low' ? { rating: { lte: 2 } } : {};
+      const [rows, total] = await Promise.all([
+        prisma.productReview.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+        prisma.productReview.count({ where }),
+      ]);
+      const [products, users] = await Promise.all([
+        prisma.product.findMany({ where: { id: { in: rows.map((r) => r.productId) } }, select: { id: true, title: true, slug: true } }),
+        prisma.userProfile.findMany({ where: { userId: { in: rows.map((r) => r.userId) } }, select: { userId: true, fullName: true } }),
+      ]);
+      return {
+        total,
+        items: rows.map((r) => ({
+          id: r.id, type: 'product' as const, rating: r.rating, comment: r.comment, isHidden: r.isHidden, createdAt: r.createdAt,
+          subject: products.find((p) => p.id === r.productId)?.title ?? 'Product', subjectSlug: products.find((p) => p.id === r.productId)?.slug ?? null,
+          author: users.find((u) => u.userId === r.userId)?.fullName ?? 'Buyer',
+        })),
+      };
+    }
+    const where: Prisma.MarketReviewWhereInput = filter === 'hidden' ? { isHidden: true } : filter === 'low' ? { OR: [{ storeRating: { lte: 2 } }, { driverRating: { lte: 2 } }] } : {};
+    const [rows, total] = await Promise.all([
+      prisma.marketReview.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+      prisma.marketReview.count({ where }),
+    ]);
+    const [sellers, users, drivers] = await Promise.all([
+      prisma.sellerProfile.findMany({ where: { id: { in: rows.map((r) => r.sellerId) } }, select: { id: true, businessName: true, slug: true } }),
+      prisma.userProfile.findMany({ where: { userId: { in: rows.map((r) => r.userId) } }, select: { userId: true, fullName: true } }),
+      prisma.driverProfile.findMany({ where: { id: { in: rows.map((r) => r.driverId).filter((x): x is string => !!x) } }, select: { id: true, user: { select: { profile: { select: { fullName: true } } } } } }),
+    ]);
+    return {
+      total,
+      items: rows.map((r) => ({
+        id: r.id, type: 'store' as const, rating: r.storeRating, driverRating: r.driverRating, comment: r.comment, isHidden: r.isHidden, createdAt: r.createdAt,
+        subject: sellers.find((s) => s.id === r.sellerId)?.businessName ?? 'Store', subjectSlug: sellers.find((s) => s.id === r.sellerId)?.slug ?? null,
+        driver: r.driverId ? drivers.find((d) => d.id === r.driverId)?.user.profile?.fullName ?? 'Driver' : null,
+        author: users.find((u) => u.userId === r.userId)?.fullName ?? 'Buyer',
+      })),
+    };
   },
 };

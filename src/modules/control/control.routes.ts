@@ -16,6 +16,7 @@ import { dispatchService, reassignSchema, cancelSchema } from './dispatch.servic
 import { disputesService, resolveSchema, holdSchema } from './disputes.service';
 import { storesKycService } from './stores-kyc.service';
 import { watchService } from '../watch/watch.service';
+import { disbursementsService, paidSchema as disbursementPaidSchema, rejectSchema as disbursementRejectSchema, disbursementActionSchema } from '../disbursements/disbursements.service';
 
 /**
  * Admin control tower (/control/*): locations and zone pricing, pickup points, store KYC review,
@@ -112,5 +113,20 @@ router.post(
   auditLog({ action: 'REFUND_MARKED_PAID', targetType: 'ReturnRequest', targetIdParam: 'id' }),
   async (req: Request, res: Response) => successResponse(res, await watchService.markManualRefundPaid(req.params.id, req.user!.sub, req.body.reference), 'Refund recorded'),
 );
+
+// ── Payout queue: store payouts, driver and buyer withdrawals ──
+const payoutAudit = auditLog({ action: 'WALLET_WITHDRAWAL_UPDATED', targetType: 'Disbursement', targetIdParam: 'id' });
+router.get('/disbursements', async (_req: Request, res: Response) => successResponse(res, await disbursementsService.summary(), 'Payout queue'));
+router.get('/disbursements.csv', async (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="kuwana-payouts-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(await disbursementsService.csv());
+});
+router.post('/disbursements/:id/paid', validate(disbursementPaidSchema), payoutAudit, async (req: Request, res: Response) =>
+  successResponse(res, await disbursementsService.markPaid(req.body.kind, req.params.id, req.user!.sub, req.body.externalRef), 'Recorded as paid'));
+router.post('/disbursements/:id/reject', validate(disbursementRejectSchema), payoutAudit, async (req: Request, res: Response) =>
+  successResponse(res, await disbursementsService.reject(req.body.kind, req.params.id, req.user!.sub, req.body.note), 'Rejected; the money is back in their balance'));
+router.post('/disbursements/:id/send', validate(disbursementActionSchema), payoutAudit, async (req: Request, res: Response) =>
+  successResponse(res, await disbursementsService.send(req.body.kind, req.params.id, req.user!.sub), 'Sent'));
 
 export default router;

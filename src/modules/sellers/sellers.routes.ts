@@ -55,6 +55,12 @@ router.patch(
 );
 
 /** GET /sellers/:slug — Public storefront summary (approved sellers only) */
+/** GET /sellers/:slug/products?page= — what this store sells, at its own price */
+router.get('/:slug/products', async (req: Request, res: Response) => {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  successResponse(res, await sellersService.storeProducts(req.params.slug, page));
+});
+
 router.get('/:slug', async (req: Request, res: Response) => {
   successResponse(res, await sellersService.publicProfile(req.params.slug));
 });

@@ -49,7 +49,9 @@ export class AccountService {
     }
 
     const walletUsd = user.wallet?.balanceUsd ?? ZERO;
-    if (walletUsd.gt(0)) blockers.push(`You have ${usd(walletUsd)} store credit. Spend it, or contact support to have it paid out.`);
+    if (walletUsd.gt(0)) blockers.push(`You have ${usd(walletUsd)} store credit. Spend it, or withdraw it to mobile money from your wallet.`);
+
+    if (await prisma.walletWithdrawal.count({ where: { userId, status: 'REQUESTED' } })) blockers.push('A wallet withdrawal is still being paid out to you.');
 
     if (user.sellerProfile) {
       const sellerId = user.sellerProfile.id;

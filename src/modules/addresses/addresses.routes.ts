@@ -8,7 +8,7 @@ import { BadRequestError, NotFoundError } from '../../middleware/error.middlewar
 
 const MAX_ADDRESSES = 20;
 
-const addressSchema = z.object({
+const addressFields = z.object({
   label: z.string().min(1).max(40),
   line1: z.string().min(2).max(200),
   line2: z.string().max(200).optional(),
@@ -22,7 +22,17 @@ const addressSchema = z.object({
   lng: z.number().min(-180).max(180).optional(),
   instructions: z.string().max(300).optional(),
   isDefault: z.boolean().optional(),
-}).refine((a) => a.city || a.cityId, { message: 'Choose a town or city', path: ['cityId'] });
+});
+const addressSchema = addressFields.refine((a) => a.city || a.cityId, { message: 'Choose a town or city', path: ['cityId'] });
+/** PATCH: any subset of fields; null clears an optional one */
+const addressUpdateSchema = addressFields.partial().extend({
+  line2: z.string().max(200).nullable().optional(),
+  suburb: z.string().max(100).nullable().optional(),
+  landmark: z.string().max(200).nullable().optional(),
+  instructions: z.string().max(300).nullable().optional(),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+}).refine((a) => (a.lat == null) === (a.lng == null), { message: 'Send the pin’s latitude and longitude together', path: ['lat'] });
 
 const router = Router();
 router.use(authenticate);
@@ -58,6 +68,26 @@ router.post('/', validate(addressSchema), async (req: Request, res: Response) =>
     return tx.address.create({ data: { ...req.body, city: city!, cityId, isDefault, userId } });
   });
   createdResponse(res, address, 'Address saved');
+});
+
+router.patch('/:id', validate(addressUpdateSchema), async (req: Request, res: Response) => {
+  const userId = req.user!.sub;
+  const existing = await prisma.address.findFirst({ where: { id: req.params.id, userId } });
+  if (!existing) throw new NotFoundError('Address');
+  const data: Record<string, unknown> = { ...req.body };
+  if (req.body.cityId) {
+    const ref = await prisma.city.findUnique({ where: { id: req.body.cityId }, select: { name: true } });
+    if (!ref) throw new BadRequestError('Unknown city');
+    data.city = ref.name;
+  } else if (req.body.city) {
+    data.cityId = (await prisma.city.findFirst({ where: { name: { equals: req.body.city.trim(), mode: 'insensitive' } }, select: { id: true } }))?.id ?? null;
+  }
+  if (req.body.isDefault === false && existing.isDefault) delete data.isDefault; // there must always be a default
+  const address = await prisma.$transaction(async (tx) => {
+    if (req.body.isDefault) await tx.address.updateMany({ where: { userId, NOT: { id: existing.id } }, data: { isDefault: false } });
+    return tx.address.update({ where: { id: existing.id }, data });
+  });
+  successResponse(res, address, 'Address updated');
 });
 
 router.delete('/:id', async (req: Request, res: Response) => {

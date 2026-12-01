@@ -6,6 +6,8 @@ import { auditLog } from '../../middleware/audit.middleware';
 import { successResponse } from '../../lib/response';
 import { walletService } from './wallet.service';
 import { walletCreditSchema } from './market.schema';
+import { walletWithdrawalsService, walletWithdrawalSchema } from './wallet-withdrawals.service';
+import { codeCheckLimiter } from '../../middleware/rate-limit.middleware';
 
 const router = Router();
 router.use(authenticate);
@@ -13,6 +15,16 @@ router.use(authenticate);
 /** GET /wallet — the signed-in user's store credit and recent movements */
 router.get('/', async (req: Request, res: Response) => {
   successResponse(res, await walletService.summary(req.user!.sub), 'Wallet');
+});
+
+/** GET /wallet/withdrawals — my cash-outs */
+router.get('/withdrawals', async (req: Request, res: Response) => {
+  successResponse(res, await walletWithdrawalsService.mine(req.user!.sub));
+});
+
+/** POST /wallet/withdrawals — cash out store credit to mobile money (paid by Kuwana finance) */
+router.post('/withdrawals', codeCheckLimiter, validate(walletWithdrawalSchema), async (req: Request, res: Response) => {
+  successResponse(res, await walletWithdrawalsService.request(req.user!.sub, req.body), 'Withdrawal requested');
 });
 
 /** POST /wallet/credit — Admin: add store credit (goodwill, manual refunds) */
