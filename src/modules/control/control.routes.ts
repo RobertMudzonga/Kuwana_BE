@@ -15,6 +15,7 @@ import {
 import { dispatchService, reassignSchema, cancelSchema } from './dispatch.service';
 import { disputesService, resolveSchema, holdSchema } from './disputes.service';
 import { storesKycService } from './stores-kyc.service';
+import { watchService } from '../watch/watch.service';
 
 /**
  * Admin control tower (/control/*): locations and zone pricing, pickup points, store KYC review,
@@ -91,5 +92,25 @@ router.get('/products/:id/similar', async (req: Request, res: Response) => {
     ORDER BY score DESC LIMIT 10`;
   successResponse(res, rows.map((r) => ({ id: r.id, slug: r.slug, title: r.title, status: r.status, offerCount: r.offer_count, similarity: Math.round(Number(r.score) * 100) / 100 })));
 });
+
+// ── Watch: alerts and the money reconciliation ──
+router.get('/watch', async (_req: Request, res: Response) => {
+  const [alerts, money] = await Promise.all([watchService.openAlerts(), watchService.reconcile()]);
+  successResponse(res, { alerts, money }, 'Watch');
+});
+/** Run every check now instead of waiting for the schedule */
+router.post('/watch/run', async (_req: Request, res: Response) => {
+  const deliveries = await watchService.watchDeliveries();
+  const payments = await watchService.sweepPayments();
+  const driversOffline = await watchService.offlineStaleDrivers();
+  const money = await watchService.reconcile(new Date(), { fix: true });
+  successResponse(res, { deliveries, payments, driversOffline, money, alerts: await watchService.openAlerts() }, 'Checks run');
+});
+router.post(
+  '/refunds/:id/paid',
+  validate(z.object({ reference: z.string().trim().min(3, 'Enter the payment reference').max(100) })),
+  auditLog({ action: 'REFUND_MARKED_PAID', targetType: 'ReturnRequest', targetIdParam: 'id' }),
+  async (req: Request, res: Response) => successResponse(res, await watchService.markManualRefundPaid(req.params.id, req.user!.sub, req.body.reference), 'Refund recorded'),
+);
 
 export default router;

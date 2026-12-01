@@ -4,6 +4,7 @@ import { ordersService } from '../modules/orders/orders.service';
 import { marketCheckoutService } from '../modules/market/checkout.service';
 import { storeOrdersService } from '../modules/store/store-orders.service';
 import { driverJobsService } from '../modules/drivers/driver-jobs.service';
+import { watchService } from '../modules/watch/watch.service';
 
 /**
  * Every background job in one place. Import this module once at start-up, before startJobs().
@@ -20,6 +21,14 @@ export const JOBS = {
   storeAcceptSweep: 'store.accept-sweep',
   /** Push a ready parcel to nearby drivers; repeats with a wider radius until claimed */
   deliveryBroadcast: 'delivery.broadcast',
+  /** Late parcels: escalate to admins, take back uncollected jobs */
+  deliveryWatch: 'watch.deliveries',
+  /** Drivers whose location went stale go offline */
+  driversOffline: 'watch.drivers-offline',
+  /** Poll Paynow payments whose callback never came; expire day-old ones */
+  paymentSweep: 'watch.payments',
+  /** Daily money reconciliation */
+  moneyCheck: 'watch.money',
 } as const;
 
 defineJob(JOBS.expireUnpaidOrders, async () => {
@@ -44,6 +53,29 @@ defineJob(JOBS.storeAcceptSweep, async () => {
   return n;
 });
 
+defineJob(JOBS.deliveryWatch, async () => {
+  const r = await watchService.watchDeliveries();
+  if (r.escalated || r.released) logger.info('Delivery watch', r);
+  return r;
+});
+
+defineJob(JOBS.driversOffline, async () => watchService.offlineStaleDrivers());
+
+defineJob(JOBS.paymentSweep, async () => {
+  const r = await watchService.sweepPayments();
+  if (r.expired) logger.info(`Payment sweep: ${r.expired} expired`, r);
+  return r;
+});
+
+defineJob(JOBS.moneyCheck, async () => {
+  const r = await watchService.dailyMoneyCheck();
+  return { issues: r.issues };
+});
+
 every(JOBS.expireUnpaidOrders, 60_000);
+every(JOBS.deliveryWatch, 2 * 60_000);
+every(JOBS.driversOffline, 5 * 60_000);
+every(JOBS.paymentSweep, 2 * 60_000);
+every(JOBS.moneyCheck, 24 * 60 * 60_000);
 every(JOBS.storeAcceptSweep, 60_000);
 every(JOBS.expireOverdueMarketOrders, 60_000);

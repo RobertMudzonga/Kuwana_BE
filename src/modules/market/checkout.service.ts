@@ -630,12 +630,20 @@ export class MarketCheckoutService {
       if (order.status === 'CANCELLED' && order.paymentStatus !== 'PAID') {
         await tx.marketOrder.update({
           where: { id: order.id },
-          data: { paymentStatus: 'PAID', cancelReason: `${order.cancelReason ?? 'Cancelled'} — payment arrived afterwards; refund due` },
+          data: { paymentStatus: 'PAID', cancelReason: `${order.cancelReason ?? 'Cancelled'} — payment arrived afterwards; refunded to wallet` },
         });
-        logger.warn('Payment received for a cancelled market order — needs refund', { orderId: order.id, paymentId });
+        const credited = await creditLatePayment(tx, order, payment);
+        logger.warn('Payment received for a cancelled market order — credited to wallet', { orderId: order.id, paymentId, credited: credited?.toString() });
+        if (credited) return { latePayment: { userId: order.userId, reference: order.reference, usd: credited } };
       }
       return null;
     });
+    if (notice && 'latePayment' in notice) {
+      const { userId, reference, usd } = notice.latePayment;
+      const buyer = await prisma.user.findUnique({ where: { id: userId }, select: { phone: true } });
+      if (buyer?.phone) await this.sendSmsSafely(buyer.phone, `Kuwana: your payment for order ${reference} arrived after the order had expired. We've added $${usd.toFixed(2)} to your Kuwana wallet.`);
+      return;
+    }
     if (notice) await this.sendPin(notice);
   }
 
@@ -860,5 +868,26 @@ registerPaymentPurpose('MARKET_ORDER', {
   onSucceeded: (paymentId, paidAmount) => marketCheckoutService.onPaymentSucceeded(paymentId, paidAmount),
   onFailed: (paymentId, code) => marketCheckoutService.onPaymentFailed(paymentId, code),
 });
+
+/**
+ * A payment that lands after its order was cancelled (it expired, or the buyer gave up) goes to the buyer's
+ * wallet as store credit. Idempotent: one WALLET_CREDIT per payment. Returns the USD credited, or null.
+ */
+export async function creditLatePayment(
+  tx: Prisma.TransactionClient,
+  order: { id: string; userId: string; lockedExchangeRate: Prisma.Decimal },
+  payment: { id: string; amount: Prisma.Decimal; currency: string },
+): Promise<Prisma.Decimal | null> {
+  const already = await tx.ledgerEntry.findFirst({ where: { paymentId: payment.id, type: 'WALLET_CREDIT' }, select: { id: true } });
+  if (already) return null;
+  const usd = roundMoney(payment.currency === 'USD' ? payment.amount : payment.amount.div(order.lockedExchangeRate));
+  if (usd.lte(0)) return null;
+  await tx.wallet.upsert({ where: { userId: order.userId }, update: { balanceUsd: { increment: usd } }, create: { userId: order.userId, balanceUsd: usd } });
+  await ledgerService.recordWallet(tx, {
+    userId: order.userId, deltaUsd: usd, type: 'WALLET_CREDIT', orderId: order.id, paymentId: payment.id,
+    rate: order.lockedExchangeRate, memo: 'Payment arrived after the order was cancelled',
+  });
+  return usd;
+}
 
 export type { Priced };

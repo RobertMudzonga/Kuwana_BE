@@ -300,6 +300,37 @@ describe('Returns', () => {
     expect(done.body.data).toMatchObject({ status: 'REFUNDED', refundDestination: 'ORIGINAL', refundManual: false });
   });
 
+  it('lists refunds that must be paid by hand until finance records them', async () => {
+    // As if the order had been paid through Paynow, which has no refund API
+    const r = await prisma.returnRequest.findFirstOrThrow({ where: { orderId: delivered.id, refundDestination: 'ORIGINAL' }, orderBy: { createdAt: 'desc' } });
+    await prisma.returnRequest.update({ where: { id: r.id }, data: { refundManual: true } });
+
+    const watch = await request(app).get(`${api}/control/watch`).set(auth(admin));
+    expect(watch.status).toBe(200);
+    const manual = watch.body.data.money.checks.find((c: { key: string }) => c.key === 'manual-refunds');
+    expect(manual.items.map((i: { id: string }) => i.id)).toContain(r.id);
+
+    expect((await request(app).post(`${api}/control/refunds/${r.id}/paid`).set(auth(buyer)).send({ reference: 'MP123456' })).status).toBe(403);
+    const paid = await request(app).post(`${api}/control/refunds/${r.id}/paid`).set(auth(admin)).send({ reference: 'MP123456' });
+    expect(paid.status).toBe(200);
+    expect(paid.body.data.manualRefundRef).toBe('MP123456');
+    expect((await request(app).post(`${api}/control/refunds/${r.id}/paid`).set(auth(admin)).send({ reference: 'MP123456' })).status).toBe(400);
+
+    const after = await request(app).get(`${api}/control/watch`).set(auth(admin));
+    const left = after.body.data.money.checks.find((c: { key: string }) => c.key === 'manual-refunds');
+    expect(left.items.map((i: { id: string }) => i.id)).not.toContain(r.id);
+  });
+
+  it('the money check spots a wallet changed without a ledger entry', async () => {
+    const w = await prisma.wallet.upsert({ where: { userId: buyerId }, update: {}, create: { userId: buyerId } });
+    await prisma.wallet.update({ where: { userId: buyerId }, data: { balanceUsd: { increment: 3 } } });
+    const run = await request(app).post(`${api}/control/watch/run`).set(auth(admin));
+    expect(run.status).toBe(200);
+    const drift = run.body.data.money.checks.find((c: { key: string }) => c.key === 'wallet-drift');
+    expect(drift.items.map((i: { id: string }) => i.id)).toContain(buyerId);
+    await prisma.wallet.update({ where: { userId: buyerId }, data: { balanceUsd: w.balanceUsd } });
+  });
+
   it('closes after the return window', async () => {
     await updateMarketSettings({ returnWindowDays: 0 });
     const o = await order();

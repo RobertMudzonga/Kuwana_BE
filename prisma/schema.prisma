@@ -203,6 +203,7 @@ enum AuditAction {
   DISPATCH_OVERRIDE
   DISPUTE_RESOLVED
   PAYOUT_HOLD_UPDATED
+  REFUND_MARKED_PAID
 }
 
 // ── Marketplace enums ───────────────────────────────
@@ -1718,6 +1719,10 @@ model ReturnRequest {
   refundUsd         Decimal?          @map("refund_usd") @db.Decimal(12, 2)
   /// Refund went back through a gateway with no refund API and must be paid by hand
   refundManual      Boolean           @default(false) @map("refund_manual")
+  /// Set when finance has paid a manual refund (e.g. EcoCash transfer reference)
+  manualRefundRef    String?           @map("manual_refund_ref")
+  manualRefundPaidAt DateTime?         @map("manual_refund_paid_at")
+  manualRefundPaidBy String?           @map("manual_refund_paid_by")
   inspectionNote    String?           @map("inspection_note")
   /// Seller's fault (counts toward the seller's dispute rate)
   sellerAtFault     Boolean?          @map("seller_at_fault")
@@ -2171,4 +2176,22 @@ model DriverWithdrawal {
   @@index([status, createdAt])
   @@index([driverId, createdAt])
   @@map("driver_withdrawals")
+}
+
+/// Something the background watch raised for the ops team: a parcel stuck at a stage, or a money check that
+/// failed. One open alert per subject and reason; resolved when the condition clears.
+model OpsAlert {
+  id         String    @id @default(uuid())
+  /// DELIVERY or MONEY
+  kind       String
+  /// Shipment id for DELIVERY; the check key (and item id) for MONEY
+  subjectId  String    @map("subject_id")
+  reason     String
+  message    String
+  createdAt  DateTime  @default(now()) @map("created_at")
+  resolvedAt DateTime? @map("resolved_at")
+
+  @@index([subjectId, reason])
+  @@index([resolvedAt, createdAt])
+  @@map("ops_alerts")
 }

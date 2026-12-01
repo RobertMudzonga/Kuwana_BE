@@ -91,6 +91,19 @@ request bodies are never sent.
 - **Logs and restarts:** in the `kuwana-api` dashboard.
 - **Backups:** Render keeps daily backups of paid Postgres plans; you can also download one from the database page.
 
+## The background watch
+
+Runs automatically (it needs the Key Value/Redis service; without it the same jobs run on in-process timers):
+
+| Every | What it does |
+|---|---|
+| 2 min | Late parcels are escalated to admins once (push + **Admin → Alerts & money checks**); a job a driver claimed but didn't collect within an hour is taken back and re-offered |
+| 2 min | Paynow payments whose result callback never arrived are polled; day-old ones are closed |
+| 5 min | Drivers whose location stopped updating (and who carry nothing) go offline |
+| Daily | Money check: late payments credited to wallets, wallet and driver-wallet balances against their history, refunds to pay by hand, cash not handed in, payouts waiting |
+
+Admins can run every check on demand with **Run checks now**.
+
 ## Before taking real orders
 
 Set these in **kuwana-api → Environment**, then redeploy:

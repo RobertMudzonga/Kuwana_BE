@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { watchService } from '../src/modules/watch/watch.service';
 import { createApp } from '../src/app';
 import prisma from '../src/lib/prisma';
 import { consoleOutbox } from '../src/lib/sms';
@@ -217,6 +218,46 @@ describe('Jobs: claim, pickup PIN, delivery OTP', () => {
     expect(rel.body.data.status).toBe('OPEN');
     expect(await wallet()).toMatchObject({ availableFloatUsd: 55, lockedFloatUsd: 0 });
     await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { status: 'CANCELLED' } });
+  });
+
+  it('the watch takes back a job nobody collects and alerts admins once', async () => {
+    const j = await readyOrder({ quantity: 1 });
+    await request(app).post(`${api}/drivers/jobs/${j.jobId}/claim`).set(auth(driverToken));
+    expect((await wallet()).lockedFloatUsd).toBe(10);
+
+    // 50 minutes after claiming: late, but not yet taken back or escalated
+    await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { claimedAt: new Date(Date.now() - 50 * 60_000) } });
+    let r = await watchService.watchDeliveries();
+    expect((await prisma.deliveryJob.findUniqueOrThrow({ where: { id: j.jobId } })).status).toBe('CLAIMED');
+
+    // An hour after claiming: taken off the driver, float unlocked, offered again
+    await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { claimedAt: new Date(Date.now() - 61 * 60_000) } });
+    r = await watchService.watchDeliveries();
+    expect(r.released).toBeGreaterThanOrEqual(1);
+    const job = await prisma.deliveryJob.findUniqueOrThrow({ where: { id: j.jobId } });
+    expect([job.status, job.driverId]).toEqual(['OPEN', null]);
+    expect(await wallet()).toMatchObject({ availableFloatUsd: 55, lockedFloatUsd: 0 });
+    expect(lastSmsTo(driverPhone)).toContain('was given to another driver');
+
+    // Nobody takes it for 31 minutes: one alert, not one per run
+    await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { broadcastAt: new Date(Date.now() - 31 * 60_000) } });
+    await watchService.watchDeliveries();
+    await watchService.watchDeliveries();
+    const alerts = await prisma.opsAlert.findMany({ where: { subjectId: j.shipmentId, resolvedAt: null } });
+    expect(alerts.map((a) => a.reason)).toEqual(['NO_DRIVER']);
+
+    // Once the parcel moves on, the alert closes
+    await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { status: 'CANCELLED' } });
+    await watchService.watchDeliveries();
+    expect(await prisma.opsAlert.count({ where: { subjectId: j.shipmentId, resolvedAt: null } })).toBe(0);
+  });
+
+  it('drivers whose location goes stale are taken offline', async () => {
+    const me = await prisma.driverProfile.findFirstOrThrow({ where: { user: { phone: driverPhone } } });
+    await prisma.driverProfile.update({ where: { id: me.id }, data: { isOnline: true, locationUpdatedAt: new Date(Date.now() - 31 * 60_000) } });
+    expect(await watchService.offlineStaleDrivers()).toBeGreaterThanOrEqual(1);
+    expect((await prisma.driverProfile.findUniqueOrThrow({ where: { id: me.id } })).isOnline).toBe(false);
+    await prisma.driverProfile.update({ where: { id: me.id }, data: { isOnline: true, locationUpdatedAt: new Date() } });
   });
 });
 

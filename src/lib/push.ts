@@ -11,6 +11,8 @@ export type PushData =
   | { type: 'STORE_ORDER'; orderId: string }
   /** Marketplace: delivery jobs near a gig driver (opens the driver feed) */
   | { type: 'DELIVERY_JOB' }
+  /** Admin: a parcel or money check needs attention (opens the watch screen) */
+  | { type: 'OPS_ALERT' }
   | { type: 'EMERGENCY_ALERT'; alertId: string }
   | { type: 'PRODUCT_REQUEST'; requestId: string };
 

@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { watchService } from '../src/modules/watch/watch.service';
 import { Prisma } from '@prisma/client';
 import { createApp } from '../src/app';
 import prisma from '../src/lib/prisma';
@@ -338,7 +339,7 @@ describe('Pending payments, expiry and the wallet', () => {
     expect(wallet.body.data.history.map((h: { type: string }) => h.type)).toEqual(['WALLET_DEBIT', 'WALLET_CREDIT']);
   });
 
-  it('expires unpaid orders, releasing stock; a late payment is flagged for refund', async () => {
+  it('expires unpaid orders, releasing stock; a late payment goes to the buyer’s wallet', async () => {
     const res = await place({ items: items([scarceOfferId, 1]), fulfilment: delivery(), paymentCurrency: 'USD', paymentMethod: 'CARD' });
     const order = res.body.data.order;
     expect(await stockOf(scarceOfferId)).toBe(0);
@@ -351,12 +352,22 @@ describe('Pending payments, expiry and the wallet', () => {
     expect([expired.status, expired.cancelReason]).toEqual(['CANCELLED', 'Not paid in time']);
     expect(await stockOf(scarceOfferId)).toBe(1);
 
+    const before = Number((await prisma.wallet.findUnique({ where: { userId: buyerId } }))?.balanceUsd ?? 0);
     const payment = await prisma.payment.findFirstOrThrow({ where: { checkoutRef: order.id } });
     await paymentsService.markPaid(payment.id, payment.amount.toNumber());
     const late = await prisma.marketOrder.findUniqueOrThrow({ where: { id: order.id } });
     expect(late.status).toBe('CANCELLED');
     expect(late.paymentStatus).toBe('PAID');
-    expect(late.cancelReason).toContain('refund due');
+    expect(late.cancelReason).toContain('refunded to wallet');
+    const after = Number((await prisma.wallet.findUniqueOrThrow({ where: { userId: buyerId } })).balanceUsd);
+    expect(after - before).toBeCloseTo(payment.amount.toNumber(), 2);
+    const credit = await prisma.ledgerEntry.findFirstOrThrow({ where: { paymentId: payment.id, type: 'WALLET_CREDIT' } });
+    expect(credit.walletDeltaUsd.toNumber()).toBeCloseTo(payment.amount.toNumber(), 2);
+
+    // The daily check finds nothing left to credit and never credits twice
+    const report = await watchService.reconcile(new Date(), { fix: true });
+    expect(report.checks.find((c) => c.key === 'late-payments')!.count).toBe(0);
+    expect(await prisma.ledgerEntry.count({ where: { paymentId: payment.id, type: 'WALLET_CREDIT' } })).toBe(1);
   });
 
   it('refuses to confirm a payment for the wrong amount', async () => {
