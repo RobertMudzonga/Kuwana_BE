@@ -456,7 +456,7 @@ export const driverJobsService = {
       await sendPushToUsers(drivers.map((r) => r.user_id), {
         title: `New job · $${job.driverFeeUsd.toFixed(2)}`,
         body: `Collect at ${job.pickupBranch.name} · ${job.distanceKm.toFixed(1)} km trip`,
-        data: { type: 'NEW_DELIVERY' },
+        data: { type: 'DELIVERY_JOB' },
       });
     }
     if (round < 3) {

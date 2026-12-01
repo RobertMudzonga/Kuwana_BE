@@ -7,6 +7,10 @@ export type PushData =
   | { type: 'ORDER_UPDATE'; orderId: string }
   | { type: 'NEW_ORDER'; orderId: string }
   | { type: 'NEW_DELIVERY'; orderId?: string }
+  /** Marketplace: a parcel for a store branch to accept (opens the store queue) */
+  | { type: 'STORE_ORDER'; orderId: string }
+  /** Marketplace: delivery jobs near a gig driver (opens the driver feed) */
+  | { type: 'DELIVERY_JOB' }
   | { type: 'EMERGENCY_ALERT'; alertId: string }
   | { type: 'PRODUCT_REQUEST'; requestId: string };
 

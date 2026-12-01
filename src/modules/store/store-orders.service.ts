@@ -393,7 +393,7 @@ export const storeOrdersService = {
     const by = sh.acceptBy ? sh.acceptBy.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Harare' }) : null;
     const body = `NEW ORDER for ${who.name}: parcel ${sh.reference}.${by ? ` Accept by ${by}` : ''}; a Kuwana driver will collect. Open the Kuwana store portal.`;
     await safeSms(who.phone, body);
-    await sendPushToUsers(who.userIds, { title: `New order · ${who.name}`, body: `Parcel ${sh.reference}${by ? ` · accept by ${by}` : ''}`, data: { type: 'NEW_ORDER', orderId: sh.orderId } });
+    await sendPushToUsers(who.userIds, { title: `New order · ${who.name}`, body: `Parcel ${sh.reference}${by ? ` · accept by ${by}` : ''}`, data: { type: 'STORE_ORDER', orderId: sh.orderId } });
     if (sh.acceptBy) {
       // Lazy import: the jobs registry imports this service
       const { enqueue } = await import('../../lib/jobs');
