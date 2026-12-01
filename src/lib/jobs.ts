@@ -168,3 +168,8 @@ export async function runJobNow<T>(name: string, data: T) {
   if (!h) throw new Error(`Unknown job "${name}"`);
   return h(data);
 }
+
+/** For the health check: 'bullmq' (Redis), 'local' (in-process timers), 'idle' or 'test' */
+export function jobsMode() {
+  return mode;
+}

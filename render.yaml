@@ -67,6 +67,13 @@ services:
       - key: LOG_LEVEL
         value: info
 
+      # Optional: error reports (create a free Node.js project at sentry.io and paste its DSN)
+      - key: SENTRY_DSN
+        sync: false
+      # Shown on the privacy policy, terms and account-deletion pages
+      - key: SUPPORT_EMAIL
+        value: support@kuwana.co.zw
+
   - type: keyvalue
     name: kuwana-redis
     region: frankfurt

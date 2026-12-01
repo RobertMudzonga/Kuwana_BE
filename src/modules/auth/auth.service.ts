@@ -40,6 +40,7 @@ export class AuthService {
         phone: dto.phone,
         passwordHash,
         role: (dto.role ?? 'USER') as UserRole,
+        termsAcceptedAt: dto.acceptedTerms ? new Date() : null,
         profile: { create: { fullName: dto.fullName } },
       },
       include: { profile: true },
@@ -71,6 +72,7 @@ export class AuthService {
     });
 
     if (!user) throw new AppError('Invalid email or password', 401);
+    if (user.status === 'DELETED') throw new AppError('Invalid email or password', 401);
     if (user.status === 'SUSPENDED') throw new AppError('Account has been suspended', 403);
 
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
@@ -93,7 +95,7 @@ export class AuthService {
     }
 
     const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { profile: true } });
-    if (!user) throw new NotFoundError('User');
+    if (!user || user.status === 'DELETED') throw new AppError('Refresh token revoked or expired', 401);
     if (user.status === 'SUSPENDED') throw new AppError('Account has been suspended', 403);
 
     // Rotate: revoke old, issue new
@@ -135,13 +137,13 @@ export class AuthService {
   /** Always succeeds from the caller's point of view, so it can't be used to discover accounts */
   async forgotPassword(email: string) {
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user || user.status === 'SUSPENDED') return;
+    if (!user || user.status !== 'ACTIVE') return;
 
     const token = crypto.randomBytes(32).toString('hex');
     await prisma.passwordResetToken.create({
       data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) },
     });
-    const link = `${env.APP_URL.replace(/\/$/, '')}/reset-password?token=${token}`;
+    const link = `${(env.APP_URL ?? env.PUBLIC_API_URL).replace(/\/$/, '')}/reset-password?token=${token}`;
     await sendEmail(
       user.email,
       'Reset your Kuwana password',

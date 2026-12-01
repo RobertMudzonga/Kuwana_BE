@@ -1,9 +1,11 @@
+import './lib/sentry';
 import { createApp } from './app';
 import { env } from './config/env';
 import { logger } from './lib/logger';
 import prisma from './lib/prisma';
 import { ensurePublicBucket } from './lib/storage';
 import { startJobs, stopJobs } from './lib/jobs';
+import { flushSentry } from './lib/sentry';
 import './jobs';
 
 async function bootstrap() {
@@ -50,6 +52,7 @@ async function bootstrap() {
     server.close(async () => {
       await stopJobs();
       await prisma.$disconnect();
+      await flushSentry();
       logger.info('Database disconnected. Bye 👋');
       process.exit(0);
     });

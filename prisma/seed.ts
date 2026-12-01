@@ -21,6 +21,10 @@ dotenv.config();
 const prisma = new PrismaClient();
 
 async function main() {
+  // The seed creates demo accounts with published passwords: never run it on a live database by accident
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    throw new Error('Refusing to seed with NODE_ENV=production. Set ALLOW_DEMO_SEED=true for a demo database.');
+  }
   console.log('🌱 Seeding Sosa Connect database...\n');
 
   const saltRounds = 12;

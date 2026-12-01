@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { codeCheckLimiter } from '../../middleware/rate-limit.middleware';
 import { authenticate, optionalAuthenticate } from '../../middleware/auth.middleware';
 import { requireAdmin } from '../../middleware/rbac.middleware';
 import { validate } from '../../middleware/validate.middleware';
@@ -95,7 +96,7 @@ router.post(
   },
 );
 
-router.post('/orders/:id/cod/verify', authenticate, validate(codOtpSchema), async (req: Request, res: Response) => {
+router.post('/orders/:id/cod/verify', authenticate, codeCheckLimiter, validate(codOtpSchema), async (req: Request, res: Response) => {
   successResponse(res, await marketCheckoutService.verifyCodOtp(req.user!.sub, req.params.id, req.body.code), 'Order confirmed');
 });
 

@@ -14,6 +14,8 @@ export const registerSchema = z.object({
   phone: z.string().regex(/^\+?[0-9]{7,15}$/, 'Invalid phone number').optional(),
   password: passwordRule,
   fullName: z.string().min(2, 'Full name is required').max(100),
+  /** The app requires ticking "I agree to the Terms and Privacy Policy"; recorded as termsAcceptedAt */
+  acceptedTerms: z.boolean().optional(),
 });
 
 export const loginSchema = z.object({

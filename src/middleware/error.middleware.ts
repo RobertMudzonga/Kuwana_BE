@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { captureError } from '../lib/sentry';
 import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger';
@@ -62,8 +63,9 @@ export function globalErrorHandler(
 
   // Our custom operational errors
   if (err instanceof AppError) {
-    if (!err.isOperational) {
+    if (!err.isOperational || err.statusCode >= 500) {
       logger.error('Non-operational error', { err });
+      captureError(err, { path: req.path });
     }
     errorResponse(res, err.message, err.statusCode, err instanceof ConflictWithDetailsError ? err.details : undefined);
     return;
@@ -82,11 +84,13 @@ export function globalErrorHandler(
       return;
     }
     logger.error('Prisma error', { code: err.code, meta: err.meta });
+    captureError(err, { path: req.path, code: err.code });
     errorResponse(res, 'Database error', 500);
     return;
   }
 
   // Unknown errors — do not leak stack traces
   logger.error('Unhandled error', { err: err.message, stack: err.stack });
+  captureError(err, { path: req.path });
   errorResponse(res, 'Internal server error', 500);
 }

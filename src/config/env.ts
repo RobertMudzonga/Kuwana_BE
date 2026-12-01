@@ -34,7 +34,11 @@ const envSchema = z.object({
   /// On Render this defaults to the service's own https URL (RENDER_EXTERNAL_URL)
   PUBLIC_API_URL: z.string().default(process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000'),
   // Where password-reset links point (a web page or the app's deep link scheme)
-  APP_URL: z.string().default('kuwana://'),
+  /// Defaults to PUBLIC_API_URL, which serves a reset page that works from any email app
+  APP_URL: z.string().optional(),
+  /// Shown on the privacy policy, terms and help pages
+  SUPPORT_EMAIL: z.string().email().default('support@kuwana.co.zw'),
+  LEGAL_ENTITY_NAME: z.string().default('Kuwana'),
 
   /// Demo/MVP deployments: allows the mock payment gateway and console SMS while NODE_ENV=production.
   /// Never set this on a deployment that takes real money.
@@ -103,6 +107,8 @@ const envSchema = z.object({
 
   // Error Tracking (Sentry)
   SENTRY_DSN: z.string().optional(),
+  /// Serve Swagger docs at /api/v1/docs in production too
+  API_DOCS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
   // Admin seed
   ADMIN_EMAIL: z.string().email().default('admin@sosaconnect.zw'),

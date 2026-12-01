@@ -64,6 +64,26 @@ eas build --platform android --profile demo
 
 That APK works on any phone with internet; your Mac doesn't need to be running.
 
+## Store listing links
+
+Google Play and the App Store ask for these; they're served by the API:
+
+| Link | URL |
+|---|---|
+| Privacy policy | `https://<your-service>.onrender.com/legal/privacy` |
+| Terms of use | `https://<your-service>.onrender.com/legal/terms` |
+| Account deletion (Google Play "delete account URL") | `https://<your-service>.onrender.com/account/delete` |
+
+The policy and terms text is in `src/modules/web/legal.ts`. It's a draft written for Kuwana's real data flows; have
+it reviewed by a Zimbabwean lawyer before launch, and set `SUPPORT_EMAIL` to an inbox someone reads.
+
+## Error reports (optional)
+
+Create two free projects at sentry.io: **Node.js** for the API and **React Native** for the app.
+Set the API's DSN as `SENTRY_DSN` on Render. For the app, add `EXPO_PUBLIC_SENTRY_DSN` to the build profile's
+`env` in `Sosa_Connect/eas.json` and rebuild. Without a DSN, error reporting stays off. Passwords, PINs, tokens and
+request bodies are never sent.
+
 ## Day to day
 
 - **Deploys:** every push to `feature/ordering-platform` redeploys automatically (migrations run on start).

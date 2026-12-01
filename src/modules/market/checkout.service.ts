@@ -25,7 +25,8 @@ import { marketOrderInclude, toMarketOrderDto, toQuoteDto } from './market.seria
 type Tx = Prisma.TransactionClient;
 const Decimal = Prisma.Decimal;
 
-const OTP_MAX_ATTEMPTS = 5;
+/** Wrong codes allowed per order, across resends (a 6-digit code makes 10 guesses a 1-in-100,000 chance) */
+const OTP_MAX_ATTEMPTS = 10;
 const OTP_RESEND_COOLDOWN_MS = 60_000;
 const REFERENCE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -659,7 +660,7 @@ export class MarketCheckoutService {
     const order = await this.ownedOrder(userId, orderId);
     if (order.status !== 'AWAITING_COD_OTP') throw new BadRequestError('This order does not need a confirmation code');
     if (!order.codOtpExpiresAt || order.codOtpExpiresAt < new Date()) throw new BadRequestError('This code has expired. Request a new one.');
-    if (order.codOtpAttempts >= OTP_MAX_ATTEMPTS) throw new BadRequestError('Too many wrong attempts. Request a new code.');
+    if (order.codOtpAttempts >= OTP_MAX_ATTEMPTS) throw new BadRequestError('Too many wrong codes. Cancel this order and place it again, or pay online.');
     if (!verifySecret(`cod:${order.reference}`, code, order.codOtpHash)) {
       await prisma.marketOrder.update({ where: { id: orderId }, data: { codOtpAttempts: { increment: 1 } } });
       throw new BadRequestError('That code is incorrect');
@@ -684,7 +685,8 @@ export class MarketCheckoutService {
     const otp = randomDigits();
     await prisma.marketOrder.update({
       where: { id: orderId },
-      data: { codOtpHash: hashSecret(`cod:${order.reference}`, otp), codOtpSentAt: new Date(), codOtpAttempts: 0 },
+      // Attempts carry over: a new code doesn't buy more guesses
+      data: { codOtpHash: hashSecret(`cod:${order.reference}`, otp), codOtpSentAt: new Date() },
     });
     await this.sendSmsSafely(user.phone!, `Your Kuwana code to confirm order ${order.reference} is ${otp}.`);
     return this.getOrder(userId, orderId);

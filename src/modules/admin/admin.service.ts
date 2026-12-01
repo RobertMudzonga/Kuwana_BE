@@ -1,3 +1,4 @@
+import { forgetAccountStatus } from '../../middleware/auth.middleware';
 import prisma from '../../lib/prisma';
 import { parsePagination, buildPaginationMeta } from '../../lib/response';
 import { authService } from '../auth/auth.service';
@@ -123,7 +124,11 @@ export class AdminService {
   }
 
   async setUserStatus(id: string, status: 'ACTIVE' | 'SUSPENDED') {
-    return prisma.user.update({ where: { id }, data: { status } });
+    const user = await prisma.user.update({ where: { id }, data: { status } });
+    // Suspension ends every session; the next request with an old access token is refused
+    if (status === 'SUSPENDED') await prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+    forgetAccountStatus(id);
+    return user;
   }
 
   async getAllPayments(opts: { skip: number; take: number; status?: string }) {

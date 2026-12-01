@@ -35,6 +35,8 @@ enum UserStatus {
   ACTIVE
   SUSPENDED
   PENDING_VERIFICATION
+  /// The person deleted their account: personal data is erased, order and ledger records are kept
+  DELETED
 }
 
 enum ApprovalStatus {
@@ -272,6 +274,9 @@ model User {
   pickupPointId String?    @map("pickup_point_id")
   /// Branch a STORE_STAFF member works at
   storeBranchId String?    @map("store_branch_id")
+  /// When the person accepted the Terms and Privacy Policy at sign-up
+  termsAcceptedAt DateTime? @map("terms_accepted_at")
+  deletedAt     DateTime?  @map("deleted_at")
   createdAt     DateTime   @default(now()) @map("created_at")
   updatedAt     DateTime   @updatedAt @map("updated_at")
 

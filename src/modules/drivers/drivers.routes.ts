@@ -1,3 +1,4 @@
+import { codeCheckLimiter } from '../../middleware/rate-limit.middleware';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.middleware';
@@ -84,10 +85,10 @@ router.post('/jobs/:id/claim', async (req: Request, res: Response) => {
 router.post('/jobs/:id/release', async (req: Request, res: Response) => {
   successResponse(res, await driverJobsService.release(req.user!.sub, req.params.id), 'Job handed back');
 });
-router.post('/jobs/:id/pickup', validate(pickupSchema), async (req: Request, res: Response) => {
+router.post('/jobs/:id/pickup', codeCheckLimiter, validate(pickupSchema), async (req: Request, res: Response) => {
   successResponse(res, await driverJobsService.pickup(req.user!.sub, req.params.id, req.body.pin), 'Collected');
 });
-router.post('/jobs/:id/deliver', validate(deliverSchema), async (req: Request, res: Response) => {
+router.post('/jobs/:id/deliver', codeCheckLimiter, validate(deliverSchema), async (req: Request, res: Response) => {
   successResponse(res, await driverJobsService.deliver(req.user!.sub, req.params.id, req.body), 'Delivered');
 });
 router.post('/jobs/:id/fail', validate(failSchema), async (req: Request, res: Response) => {

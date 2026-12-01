@@ -1,3 +1,4 @@
+import { codeCheckLimiter } from '../../middleware/rate-limit.middleware';
 import { Router } from 'express';
 import { authController } from './auth.controller';
 import { validate } from '../../middleware/validate.middleware';
@@ -98,6 +99,7 @@ router.post('/phone/send-code', authenticate, validate(sendPhoneCodeSchema), aut
 router.post(
   '/phone/verify',
   authenticate,
+  codeCheckLimiter,
   validate(verifyPhoneSchema),
   auditLog({ action: 'PHONE_VERIFIED', targetType: 'User' }),
   authController.verifyPhone.bind(authController),

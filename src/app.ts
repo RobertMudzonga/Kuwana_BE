@@ -42,6 +42,9 @@ import driversRoutes from './modules/drivers/drivers.routes';
 import opsRoutes from './modules/ops/ops.routes';
 import returnsRoutes from './modules/ops/returns.routes';
 import path from 'path';
+import prisma from './lib/prisma';
+import { jobsMode } from './lib/jobs';
+import webRoutes from './modules/web/web.routes';
 
 export function createApp(): Application {
   const app = express();
@@ -115,18 +118,37 @@ export function createApp(): Application {
     },
     apis: ['./src/modules/**/*.routes.ts'],
   });
-  app.use(`/api/${env.API_VERSION}/docs`, swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  // The full API map stays private in production unless API_DOCS=true
+  if (env.NODE_ENV !== 'production' || env.API_DOCS) {
+    app.use(`/api/${env.API_VERSION}/docs`, swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  }
 
-  // ── Health check ─────────────────────────────────────────
-  app.get(`/api/${env.API_VERSION}/health`, (_req: Request, res: Response) => {
-    res.json({
-      success: true,
+  // ── Health check (Render restarts the service when this fails) ──
+  app.get(`/api/${env.API_VERSION}/health`, async (_req: Request, res: Response) => {
+    let database = 'ok';
+    try {
+      await Promise.race([
+        prisma.$queryRaw`SELECT 1`,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      ]);
+    } catch {
+      database = 'down';
+    }
+    const ok = database === 'ok';
+    res.status(ok ? 200 : 503).json({
+      success: ok,
       service: env.APP_NAME,
       version: '1.0.0',
       environment: env.NODE_ENV,
+      database,
+      // Optional: without Redis, jobs fall back to in-process timers
+      jobs: jobsMode(),
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Public pages: privacy policy, terms, account deletion, password reset
+  app.use(webRoutes);
 
   // ── API Routes ────────────────────────────────────────────
   const base = `/api/${env.API_VERSION}`;
