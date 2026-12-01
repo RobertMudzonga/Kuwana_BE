@@ -106,7 +106,10 @@ afterAll(async () => {
   await prisma.product.deleteMany({ where: { sku: { startsWith: `O${stamp}-` } } });
   await prisma.sellerProfile.deleteMany({ where: { userId: { in: ids } } });
   await prisma.address.deleteMany({ where: { userId: { in: ids } } });
-  await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('kuwana.ledger_maintenance', 'on', true)`; // audit log is append-only
+    await tx.auditLog.deleteMany({ where: { actorId: { in: ids } } });
+  });
   await prisma.user.deleteMany({ where: { id: { in: ids } } });
   await prisma.pickupPoint.deleteMany({ where: { code: `PPO-${stamp}` } });
   await prisma.hub.deleteMany({ where: { code: { in: [`OPS-${stamp}`, `OPX-${stamp}`] } } });

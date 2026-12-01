@@ -38,6 +38,7 @@ import walletRoutes from './modules/market/wallet.routes';
 import merchantRoutes from './modules/merchant/merchant.routes';
 import storeRoutes from './modules/store/store.routes';
 import controlRoutes from './modules/control/control.routes';
+import consoleRoutes from './modules/console/console.routes';
 import driversRoutes from './modules/drivers/drivers.routes';
 import opsRoutes from './modules/ops/ops.routes';
 import returnsRoutes from './modules/ops/returns.routes';
@@ -66,7 +67,7 @@ export function createApp(): Application {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-request-id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-request-id', 'x-audit-reason'],
   }));
 
   // ── Compression ───────────────────────────────────────────
@@ -180,6 +181,7 @@ export function createApp(): Application {
   app.use(`${base}/store`, storeRoutes);
   app.use(`${base}/drivers`, driversRoutes);
   app.use(`${base}/control`, controlRoutes);
+  app.use(`${base}/console`, consoleRoutes);
   app.use(`${base}/ops`, opsRoutes);
   app.use(`${base}/returns`, returnsRoutes);
   app.use(`${base}/notifications`, notificationsRoutes);

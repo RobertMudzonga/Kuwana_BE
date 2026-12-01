@@ -31,6 +31,15 @@ enum UserRole {
   STORE_STAFF
 }
 
+/// What an ADMIN may change. No scopes = full access (super admin). SUPPORT = read-only.
+enum AdminScope {
+  OPS
+  FINANCE
+  MODERATION
+  CONFIG
+  SUPPORT
+}
+
 enum UserStatus {
   ACTIVE
   SUSPENDED
@@ -206,6 +215,10 @@ enum AuditAction {
   REFUND_MARKED_PAID
   REVIEW_MODERATED
   WALLET_WITHDRAWAL_UPDATED
+  /// Any other admin write (fallback, so every admin change is logged)
+  ADMIN_ACTION
+  ADMIN_TEAM_UPDATED
+  EMERGENCY_CONTACT_UPDATED
 }
 
 // ── Marketplace enums ───────────────────────────────
@@ -279,6 +292,8 @@ model User {
   storeBranchId String?    @map("store_branch_id")
   /// When the person accepted the Terms and Privacy Policy at sign-up
   termsAcceptedAt DateTime? @map("terms_accepted_at")
+  /// Admin team permissions (only read for role ADMIN); empty = super admin
+  adminScopes   AdminScope[] @default([]) @map("admin_scopes")
   deletedAt     DateTime?  @map("deleted_at")
   createdAt     DateTime   @default(now()) @map("created_at")
   updatedAt     DateTime   @updatedAt @map("updated_at")
@@ -603,6 +618,9 @@ model EmergencyContact {
   lat         Float?
   lng         Float?
   isActive    Boolean  @default(true) @map("is_active")
+  /// Last time an admin rang the number and confirmed it works
+  verifiedAt  DateTime? @map("verified_at")
+  verifiedBy  String?   @map("verified_by")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 

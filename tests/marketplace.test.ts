@@ -97,7 +97,10 @@ afterAll(async () => {
   await prisma.category.deleteMany({ where: { slug: `test-cat-${stamp}` } });
   await prisma.brand.deleteMany({ where: { slug: `testbrand${stamp}` } });
   await prisma.exchangeRate.deleteMany({ where: { id: { in: createdRateIds } } });
-  await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('kuwana.ledger_maintenance', 'on', true)`; // audit log is append-only
+    await tx.auditLog.deleteMany({ where: { actorId: { in: ids } } });
+  });
   await prisma.user.deleteMany({ where: { id: { in: ids } } });
   await prisma.marketSettings.update({ where: { id: 1 }, data: { hubsEnabled: hubsWereEnabled } });
   currencyService.invalidate();

@@ -18,6 +18,8 @@ declare global {
   namespace Express {
     interface Request {
       user?: JwtPayload;
+      /** For role ADMIN: what they may change (empty = everything) */
+      adminScopes?: string[];
     }
   }
 }
@@ -27,19 +29,20 @@ declare global {
  * without a database read on every request.
  */
 const STATUS_TTL_MS = 30_000;
-const statusCache = new Map<string, { status: string | null; at: number }>();
+type Account = { status: string | null; scopes: string[] };
+const statusCache = new Map<string, Account & { at: number }>();
 
-async function accountStatus(userId: string): Promise<string | null> {
+async function accountStatus(userId: string): Promise<Account> {
   const hit = statusCache.get(userId);
-  if (hit && Date.now() - hit.at < STATUS_TTL_MS) return hit.status;
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { status: true } });
-  const status = user?.status ?? null;
+  if (hit && Date.now() - hit.at < STATUS_TTL_MS) return hit;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { status: true, adminScopes: true } });
+  const account = { status: user?.status ?? null, scopes: user?.adminScopes ?? [] };
   if (statusCache.size > 10_000) statusCache.clear();
-  statusCache.set(userId, { status, at: Date.now() });
-  return status;
+  statusCache.set(userId, { ...account, at: Date.now() });
+  return account;
 }
 
-/** Call after changing a user's status so it applies to their next request */
+/** Call after changing a user's status or admin scopes so it applies to their next request */
 export function forgetAccountStatus(userId: string): void {
   statusCache.delete(userId);
 }
@@ -66,13 +69,14 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
 
   // A valid token isn't enough: suspended or deleted accounts lose access straight away
   accountStatus(payload.sub)
-    .then((status) => {
+    .then(({ status, scopes }) => {
       if (status === null || status === 'DELETED') {
         errorResponse(res, 'Account not found', 401);
       } else if (status === 'SUSPENDED') {
         errorResponse(res, 'Account has been suspended', 403);
       } else {
         req.user = payload;
+        req.adminScopes = scopes;
         next();
       }
     })
