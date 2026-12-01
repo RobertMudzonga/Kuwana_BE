@@ -3,7 +3,8 @@ import { z } from 'zod';
 export const updateProfileSchema = z.object({
   fullName: z.string().min(2).max(100).optional(),
   phone: z.string().regex(/^\+?[0-9]{7,15}$/).optional(),
-  avatarUrl: z.string().url().optional(),
+  /** null removes the photo */
+  avatarUrl: z.string().url().nullable().optional(),
   address: z.string().max(200).optional(),
   city: z.string().max(100).optional(),
   country: z.string().length(2).optional(),

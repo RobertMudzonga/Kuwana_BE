@@ -3,6 +3,7 @@ import { Currency, PaymentMethod, Prisma } from '@prisma/client';
 import prisma from '../../lib/prisma';
 import { logger } from '../../lib/logger';
 import { sendSms } from '../../lib/sms';
+import { notifyOrderOwner } from '../../lib/push';
 import { hashSecret, randomDigits, verifySecret } from '../../lib/secrets';
 import {
   AppError, BadRequestError, ConflictWithDetailsError, NotFoundError,
@@ -584,6 +585,7 @@ export class MarketCheckoutService {
   private async sendPin(n: PinNotice) {
     const where = n.mode === 'PICKUP' ? 'the pickup agent' : 'the driver';
     await this.sendSmsSafely(n.phone, `Kuwana order ${n.reference} is confirmed. Your collection PIN is ${n.pin}. Give it to ${where} only when you receive your parcel.`);
+    await notifyOrderOwner(n.orderId, 'Order confirmed', `Order ${n.reference} is confirmed. Your collection PIN is in your SMS; give it to ${where} only when you have your parcel.`);
     const parcels = await prisma.shipment.findMany({
       where: { orderId: n.orderId, sourceType: 'SELLER_FULFILLED' },
       select: { id: true, reference: true, dispatchBy: true, storeBranchId: true, seller: { select: { phone: true } } },

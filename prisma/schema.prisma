@@ -204,6 +204,7 @@ enum AuditAction {
   DISPUTE_RESOLVED
   PAYOUT_HOLD_UPDATED
   REFUND_MARKED_PAID
+  REVIEW_MODERATED
 }
 
 // ── Marketplace enums ───────────────────────────────
@@ -2194,4 +2195,55 @@ model OpsAlert {
   @@index([subjectId, reason])
   @@index([resolvedAt, createdAt])
   @@map("ops_alerts")
+}
+
+/// A buyer's rating of one delivered parcel: the store that packed it and, for a delivery, the driver
+model MarketReview {
+  id            String   @id @default(uuid())
+  shipmentId    String   @unique @map("shipment_id")
+  orderId       String   @map("order_id")
+  userId        String   @map("user_id")
+  sellerId      String   @map("seller_id")
+  storeRating   Int      @map("store_rating")
+  driverId      String?  @map("driver_id")
+  driverRating  Int?     @map("driver_rating")
+  comment       String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([sellerId, createdAt])
+  @@index([driverId])
+  @@index([orderId])
+  @@map("market_reviews")
+}
+
+/// A buyer's rating of one product they received (one per order item)
+model ProductReview {
+  id          String   @id @default(uuid())
+  orderItemId String   @unique @map("order_item_id")
+  productId   String   @map("product_id")
+  sellerId    String   @map("seller_id")
+  userId      String   @map("user_id")
+  rating      Int
+  comment     String?
+  /// Hidden by an admin (abuse, personal details); excluded from the average
+  isHidden    Boolean  @default(false) @map("is_hidden")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([productId, isHidden, createdAt])
+  @@map("product_reviews")
+}
+
+/// The in-app inbox: every push notification is also kept here, so it can be read later
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, readAt])
+  @@map("notifications")
 }

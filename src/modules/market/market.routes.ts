@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { codeCheckLimiter } from '../../middleware/rate-limit.middleware';
+import { reviewsService, submitReviewsSchema } from './reviews.service';
 import { authenticate, optionalAuthenticate } from '../../middleware/auth.middleware';
 import { requireAdmin } from '../../middleware/rbac.middleware';
 import { validate } from '../../middleware/validate.middleware';
@@ -98,6 +99,16 @@ router.post(
 
 router.post('/orders/:id/cod/verify', authenticate, codeCheckLimiter, validate(codOtpSchema), async (req: Request, res: Response) => {
   successResponse(res, await marketCheckoutService.verifyCodOtp(req.user!.sub, req.params.id, req.body.code), 'Order confirmed');
+});
+
+/** GET /market/orders/:id/reviews — what the buyer can rate on this order */
+router.get('/orders/:id/reviews', authenticate, async (req: Request, res: Response) => {
+  successResponse(res, await reviewsService.forOrder(req.user!.sub, req.params.id));
+});
+
+/** POST /market/orders/:id/reviews — rate delivered parcels: store, driver and products */
+router.post('/orders/:id/reviews', authenticate, validate(submitReviewsSchema), async (req: Request, res: Response) => {
+  successResponse(res, await reviewsService.submit(req.user!.sub, req.params.id, req.body), 'Thanks for your review');
 });
 
 router.post('/orders/:id/cod/resend', authenticate, async (req: Request, res: Response) => {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import prisma from '../../lib/prisma';
 import { logger } from '../../lib/logger';
 import { sendSms } from '../../lib/sms';
-import { sendPushToUsers } from '../../lib/push';
+import { sendPushToUsers, notifyOrderOwner } from '../../lib/push';
 import { verifySecret } from '../../lib/secrets';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../middleware/error.middleware';
 import { roundMoney, zwgToUsd } from '../currency/currency.service';
@@ -263,8 +263,11 @@ export const driverJobsService = {
       });
     });
     const driver = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { profile: { select: { fullName: true } } } });
-    const sh = await prisma.shipment.findUniqueOrThrow({ where: { id: job.shipmentId }, select: { reference: true } });
+    const sh = await prisma.shipment.findUniqueOrThrow({ where: { id: job.shipmentId }, select: { reference: true, orderId: true } });
     const first = driver.profile?.fullName.split(' ')[0] ?? 'your driver';
+    await notifyOrderOwner(sh.orderId, 'Your parcel is on its way', job.dropoffType === 'PICKUP_POINT'
+      ? `Parcel ${sh.reference} is on its way to the pickup point.`
+      : `Parcel ${sh.reference} is on its way with ${first}.`);
     await safeSms(job.recipientPhone, job.dropoffType === 'PICKUP_POINT'
       ? `Kuwana parcel ${sh.reference} is on its way to the pickup point. We’ll text you when it arrives.`
       : `Kuwana parcel ${sh.reference} is on its way with ${first}${d.vehicleReg ? ` (${d.vehicleReg})` : ''}. Give your 6-digit PIN only once you have the parcel.`);
@@ -334,8 +337,10 @@ export const driverJobsService = {
     if (toPoint) {
       const point = await prisma.pickupPoint.findUnique({ where: { id: job.pickupPointId ?? '' }, select: { name: true } });
       await safeSms(job.recipientPhone, `Kuwana parcel ${job.shipment.reference} is ready at ${point?.name ?? 'your pickup point'}. Bring your 6-digit PIN to collect it.`);
+      await notifyOrderOwner(job.shipment.orderId, 'Ready to collect', `Parcel ${job.shipment.reference} is at ${point?.name ?? 'your pickup point'}. Bring your PIN.`);
     } else {
       await safeSms(job.recipientPhone, `Kuwana parcel ${job.shipment.reference} has been delivered. Thank you!`);
+      await notifyOrderOwner(job.shipment.orderId, 'Delivered', `Parcel ${job.shipment.reference} has been delivered. Tap to rate the store and your driver.`);
     }
     return this.get(userId, jobId);
   },
@@ -424,12 +429,15 @@ export const driverJobsService = {
         }
       }
       for (const pid of [...new Set(sh.items.map((i) => i.productId))].sort()) await buyBoxService.recomputeProduct(pid, tx);
-      return { buyerId: order.userId, reference: sh.reference, refund };
+      return { buyerId: order.userId, orderId: order.id, reference: sh.reference, refund };
     });
     if (result.refund.gt(0)) {
       const buyer = await prisma.user.findUnique({ where: { id: result.buyerId }, select: { phone: true } });
       await safeSms(buyer?.phone, `We couldn't deliver Kuwana parcel ${result.reference}. $${result.refund.toFixed(2)} has been added to your Kuwana wallet.`);
     }
+    await notifyOrderOwner(result.orderId, 'Delivery failed', result.refund.gt(0)
+      ? `We couldn't deliver parcel ${result.reference}. $${result.refund.toFixed(2)} is in your Kuwana wallet.`
+      : `We couldn't deliver parcel ${result.reference}.`);
     return { refundUsd: result.refund.toNumber() };
   },
 
@@ -457,7 +465,7 @@ export const driverJobsService = {
         title: `New job · $${job.driverFeeUsd.toFixed(2)}`,
         body: `Collect at ${job.pickupBranch.name} · ${job.distanceKm.toFixed(1)} km trip`,
         data: { type: 'DELIVERY_JOB' },
-      });
+      }, { inbox: false });
     }
     if (round < 3) {
       const { enqueue } = await import('../../lib/jobs');

@@ -45,6 +45,7 @@ import path from 'path';
 import prisma from './lib/prisma';
 import { jobsMode } from './lib/jobs';
 import webRoutes from './modules/web/web.routes';
+import notificationsRoutes from './modules/notifications/notifications.routes';
 
 export function createApp(): Application {
   const app = express();
@@ -181,6 +182,7 @@ export function createApp(): Application {
   app.use(`${base}/control`, controlRoutes);
   app.use(`${base}/ops`, opsRoutes);
   app.use(`${base}/returns`, returnsRoutes);
+  app.use(`${base}/notifications`, notificationsRoutes);
 
   // Locally stored uploads (STORAGE_DRIVER=local)
   if (env.STORAGE_DRIVER === 'local') {

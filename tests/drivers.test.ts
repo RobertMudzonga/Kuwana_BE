@@ -210,6 +210,75 @@ describe('Jobs: claim, pickup PIN, delivery OTP', () => {
     expect(types).toEqual(['COLLATERAL_LOCK', 'COLLATERAL_RELEASE', 'DELIVERY_EARNING']);
   });
 
+  it('the buyer\'s inbox has the order updates, and can be marked read', async () => {
+    const inbox = await request(app).get(`${api}/notifications`).set(auth(buyerToken));
+    expect(inbox.status).toBe(200);
+    const titles = inbox.body.data.items.map((n: { title: string }) => n.title);
+    expect(titles).toEqual(expect.arrayContaining(['Order confirmed', 'Your parcel is on its way', 'Delivered']));
+    expect(inbox.body.data.items.find((n: { title: string }) => n.title === 'Delivered').data).toEqual({ type: 'MARKET_ORDER', orderId: job.orderId });
+    expect(inbox.body.data.unread).toBeGreaterThanOrEqual(3);
+
+    // Job offers to drivers are pushed but not kept in the inbox
+    const driverUser = (await prisma.driverProfile.findUniqueOrThrow({ where: { id: driverId } })).userId;
+    expect(await prisma.notification.count({ where: { userId: driverUser, title: { startsWith: 'New job' } } })).toBe(0);
+
+    const first = inbox.body.data.items[0].id;
+    await request(app).post(`${api}/notifications/read`).set(auth(buyerToken)).send({ ids: [first] });
+    const one = await request(app).get(`${api}/notifications/unread`).set(auth(buyerToken));
+    expect(one.body.data.unread).toBe(inbox.body.data.unread - 1);
+    await request(app).post(`${api}/notifications/read`).set(auth(buyerToken)).send({});
+    expect((await request(app).get(`${api}/notifications/unread`).set(auth(buyerToken))).body.data.unread).toBe(0);
+  });
+
+  it('the buyer rates the store, the driver and the product once; averages follow', async () => {
+    const before = await request(app).get(`${api}/market/orders/${job.orderId}/reviews`).set(auth(buyerToken));
+    expect(before.status).toBe(200);
+    const parcel = before.body.data[0];
+    expect(parcel).toMatchObject({ canReview: true, driver: { name: 'Farai' }, review: null });
+
+    // Someone else can't rate this order
+    expect((await request(app).get(`${api}/market/orders/${job.orderId}/reviews`).set(auth(driverToken))).status).toBe(404);
+
+    const body = { shipments: [{ shipmentId: parcel.shipmentId, storeRating: 4, driverRating: 5, comment: 'Quick and friendly',
+      items: [{ orderItemId: parcel.items[0].orderItemId, rating: 3, comment: 'Works, box was dented' }] }] };
+    const ok = await request(app).post(`${api}/market/orders/${job.orderId}/reviews`).set(auth(buyerToken)).send(body);
+    expect(ok.status).toBe(200);
+    expect(ok.body.data[0]).toMatchObject({ canReview: false, review: { storeRating: 4, driverRating: 5 } });
+    expect(ok.body.data[0].items[0].rating).toBe(3);
+
+    expect((await request(app).post(`${api}/market/orders/${job.orderId}/reviews`).set(auth(buyerToken)).send(body)).status).toBe(400);
+
+    const driver = await prisma.driverProfile.findUniqueOrThrow({ where: { id: driverId } });
+    expect([driver.ratingAvg, driver.ratingCount]).toEqual([5, 1]);
+    const productId = parcel.items[0].productId;
+    const product = await prisma.product.findUniqueOrThrow({ where: { id: productId } });
+    const real = await prisma.productReview.aggregate({ where: { productId, isHidden: false }, _avg: { rating: true }, _count: { _all: true } });
+    expect(product.ratingCount).toBe(real._count._all);
+
+    const pub = await request(app).get(`${api}/catalog/products/${productId}/reviews`);
+    expect(pub.status).toBe(200);
+    const mine = pub.body.data.reviews.find((r: { comment: string }) => r.comment === 'Works, box was dented');
+    expect(mine).toMatchObject({ rating: 3, verifiedPurchase: true });
+    expect(mine.author).not.toContain('@');
+
+    // An admin hides it: it disappears from the list and the average
+    const hide = await request(app).patch(`${api}/catalog/admin/reviews/${mine.id}`).set(auth(adminToken)).send({ hidden: true });
+    expect(hide.status).toBe(200);
+    const after = await request(app).get(`${api}/catalog/products/${productId}/reviews`);
+    expect(after.body.data.reviews.find((r: { id: string }) => r.id === mine.id)).toBeUndefined();
+    expect(after.body.data.ratingCount).toBe(real._count._all - 1);
+  });
+
+  it('a parcel that isn\'t delivered can\'t be rated', async () => {
+    const j = await readyOrder({ quantity: 1 });
+    const r = await request(app).get(`${api}/market/orders/${j.orderId}/reviews`).set(auth(buyerToken));
+    expect(r.body.data[0]).toMatchObject({ canReview: false, reason: 'Not delivered yet' });
+    const res = await request(app).post(`${api}/market/orders/${j.orderId}/reviews`).set(auth(buyerToken))
+      .send({ shipments: [{ shipmentId: r.body.data[0].shipmentId, storeRating: 1, items: [] }] });
+    expect(res.status).toBe(400);
+    await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { status: 'CANCELLED' } });
+  });
+
   it('a claimed job can be handed back before pickup', async () => {
     const j = await readyOrder({ quantity: 1 });
     await request(app).post(`${api}/drivers/jobs/${j.jobId}/claim`).set(auth(driverToken));

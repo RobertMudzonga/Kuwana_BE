@@ -2,7 +2,7 @@ import { Prisma, ShipmentStatus, StoreOrderEventType } from '@prisma/client';
 import prisma from '../../lib/prisma';
 import { logger } from '../../lib/logger';
 import { sendSms } from '../../lib/sms';
-import { sendPushToUsers } from '../../lib/push';
+import { sendPushToUsers, notifyOrderOwner } from '../../lib/push';
 import { derivedPin, hashSecret } from '../../lib/secrets';
 import { haversineDistanceKm } from '../../lib/geo';
 import { isOpenAt, nextOpening } from '../../lib/opening-hours';
@@ -315,9 +315,11 @@ export const storeOrdersService = {
     if (outcome.outcome === 'REASSIGNED') {
       await this.notifyNewOrder(shipmentId);
       await safeSms(buyer?.phone, `Kuwana parcel ${outcome.reference}: the first store couldn't fill it, so another store nearby is preparing it now. No change to your price.`);
+      await notifyOrderOwner(outcome.orderId, 'Moved to another store', `Parcel ${outcome.reference} is now being prepared by another store nearby. No change to your price.`);
     } else {
       const money = outcome.refundUsd && outcome.refundUsd.gt(0) ? ` $${outcome.refundUsd.toFixed(2)} has been added to your Kuwana wallet.` : '';
       await safeSms(buyer?.phone, `Sorry, no store could fill Kuwana parcel ${outcome.reference}, so it has been cancelled.${money}`);
+      await notifyOrderOwner(outcome.orderId, 'Parcel cancelled', `No store could fill parcel ${outcome.reference}.${money}`);
     }
     return { outcome: outcome.outcome, refundUsd: outcome.refundUsd?.toNumber() ?? null };
   },

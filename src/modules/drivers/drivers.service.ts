@@ -93,6 +93,7 @@ function profileDto(p: ProfileRow) {
     isOnline: p.isOnline,
     location: p.lat != null && p.lng != null ? { lat: p.lat, lng: p.lng, updatedAt: p.locationUpdatedAt } : null,
     ratingAvg: p.ratingAvg,
+    ratingCount: p.ratingCount,
     completedJobs: p.completedJobs,
     wallet: {
       availableFloatUsd: w?.availableFloatUsd.toNumber() ?? 0,

@@ -22,6 +22,8 @@ import {
   ProductSearchDto,
 } from './catalog.schema';
 import { productRequestsService } from './requests.service';
+import { z } from 'zod';
+import { reviewsService } from '../market/reviews.service';
 
 const router = Router();
 
@@ -81,6 +83,16 @@ router.get('/products', validate(productSearchSchema, 'query'), async (req: Requ
     exchangeRate,
     buyerLocation,
   });
+});
+
+/** GET /catalog/products/:idOrSlug/reviews?page= — public reviews with the star breakdown */
+router.get('/products/:idOrSlug/reviews', validate(z.object({ page: z.coerce.number().int().min(1).default(1) }), 'query'), async (req: Request, res: Response) => {
+  successResponse(res, await reviewsService.forProduct(req.params.idOrSlug, Number(req.query.page) || 1));
+});
+
+/** PATCH /catalog/admin/reviews/:id { hidden } — hide an abusive review (the average follows) */
+router.patch('/admin/reviews/:id', authenticate, requireAdmin, validate(z.object({ hidden: z.boolean() })), auditLog({ action: 'REVIEW_MODERATED', targetType: 'ProductReview', targetIdParam: 'id' }), async (req: Request, res: Response) => {
+  successResponse(res, await reviewsService.setHidden(req.params.id, req.body.hidden), req.body.hidden ? 'Review hidden' : 'Review shown');
 });
 
 /** GET /catalog/products/:idOrSlug?city=&suburb=&lat=&lng= — detail with Buy Box and other stores */

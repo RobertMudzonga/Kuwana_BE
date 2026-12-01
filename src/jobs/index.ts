@@ -5,6 +5,7 @@ import { marketCheckoutService } from '../modules/market/checkout.service';
 import { storeOrdersService } from '../modules/store/store-orders.service';
 import { driverJobsService } from '../modules/drivers/driver-jobs.service';
 import { watchService } from '../modules/watch/watch.service';
+import { pruneInbox } from '../lib/push';
 
 /**
  * Every background job in one place. Import this module once at start-up, before startJobs().
@@ -29,6 +30,8 @@ export const JOBS = {
   paymentSweep: 'watch.payments',
   /** Daily money reconciliation */
   moneyCheck: 'watch.money',
+  /** Drop inbox notifications older than 90 days */
+  pruneInbox: 'notifications.prune',
 } as const;
 
 defineJob(JOBS.expireUnpaidOrders, async () => {
@@ -59,6 +62,8 @@ defineJob(JOBS.deliveryWatch, async () => {
   return r;
 });
 
+defineJob(JOBS.pruneInbox, async () => pruneInbox());
+
 defineJob(JOBS.driversOffline, async () => watchService.offlineStaleDrivers());
 
 defineJob(JOBS.paymentSweep, async () => {
@@ -77,5 +82,6 @@ every(JOBS.deliveryWatch, 2 * 60_000);
 every(JOBS.driversOffline, 5 * 60_000);
 every(JOBS.paymentSweep, 2 * 60_000);
 every(JOBS.moneyCheck, 24 * 60 * 60_000);
+every(JOBS.pruneInbox, 24 * 60 * 60_000);
 every(JOBS.storeAcceptSweep, 60_000);
 every(JOBS.expireOverdueMarketOrders, 60_000);
