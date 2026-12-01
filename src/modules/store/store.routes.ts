@@ -8,6 +8,7 @@ import { successResponse, createdResponse } from '../../lib/response';
 import { storeContext, StoreContext } from './store.context';
 import { storeOrdersService, StoreTab } from './store-orders.service';
 import { storeStaffService, createStaffSchema, updateStaffSchema } from './store-staff.service';
+import { storeAnalyticsService } from './store-analytics.service';
 
 /**
  * Store portal (/store/*): the order queue a store owner or their branch staff work from.
@@ -48,6 +49,10 @@ router.get('/me', async (req: Request, res: Response) => {
 
 router.get('/performance', async (req: Request, res: Response) => {
   successResponse(res, await storeOrdersService.performance(req.store!));
+});
+
+router.get('/analytics', async (req: Request, res: Response) => {
+  successResponse(res, await storeAnalyticsService.getAnalytics(req.store!), 'Store analytics');
 });
 
 router.get('/orders', validate(listSchema, 'query'), async (req: Request, res: Response) => {

@@ -18,6 +18,7 @@ const nameOf = (u: { email: string; profile?: { fullName: string | null } | null
 const like = (q: string) => ({ contains: q, mode: 'insensitive' as const });
 const csvCell = (v: unknown) => {
   const s = v === null || v === undefined ? '' : String(v);
+  if (/^-?\d+(\.\d+)?$/.test(s)) return s; // plain numbers (incl. negatives) are safe
   return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"` : s;
 };
 
