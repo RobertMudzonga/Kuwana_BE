@@ -187,7 +187,7 @@ export const sellerWorkspaceService = {
     if (f.filter === 'out') Object.assign(where, { isActive: true, stockQty: { lte: 0 } });
     if (f.filter === 'paused') where.isActive = false;
     if (f.filter === 'winning') Object.assign(where, { isActive: true, isBuyBoxWinner: true });
-    if (f.filter === 'losing') Object.assign(where, { isActive: true, isBuyBoxWinner: false });
+    if (f.filter === 'losing') Object.assign(where, { isActive: true, isBuyBoxWinner: false, stockQty: { gt: 0 } });
     const [offers, rate] = await Promise.all([
       prisma.offer.findMany({
         where, orderBy: [{ isActive: 'desc' }, { stockQty: 'asc' }], take: 300,

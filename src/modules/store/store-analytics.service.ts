@@ -54,6 +54,7 @@ export const storeAnalyticsService = {
     const slaEvents = await prisma.storeOrderEvent.findMany({
       where: {
         sellerId: ctx.sellerId,
+        branchId: { in: ctx.branchIds },
         createdAt: { gte: ninetyDaysAgo },
         type: { in: ['READY', 'TIMED_OUT', 'OUT_OF_STOCK'] },
       },
@@ -106,13 +107,23 @@ export const storeAnalyticsService = {
       select: { shipmentId: true, createdAt: true },
     });
 
+    // Accepted time from the event, else the parcel itself; parcels with neither are skipped
+    // (measuring from 0 would count minutes since 1970)
     const acceptByShipment = new Map(acceptedEvents.map((e) => [e.shipmentId, e.createdAt]));
+    const missing = shipmentIds.filter((id) => !acceptByShipment.has(id));
+    if (missing.length) {
+      for (const s of await prisma.shipment.findMany({ where: { id: { in: missing }, acceptedAt: { not: null } }, select: { id: true, acceptedAt: true } })) {
+        acceptByShipment.set(s.id, s.acceptedAt!);
+      }
+    }
     const packingTimesWithDiff = packingTimes
+      .filter((e) => acceptByShipment.has(e.shipmentId))
       .map((e) => ({
         date: e.createdAt,
-        mins: (e.createdAt.getTime() - (acceptByShipment.get(e.shipmentId)?.getTime() ?? 0)) / 60_000,
+        mins: (e.createdAt.getTime() - acceptByShipment.get(e.shipmentId)!.getTime()) / 60_000,
       }))
-      .filter((e) => e.mins > 0);
+      // Ignore impossible values (clock skew, or a parcel re-accepted after a reassignment)
+      .filter((e) => e.mins >= 0 && e.mins < 24 * 60);
 
     const avgPackingTime = packingTimesWithDiff.length > 0
       ? packingTimesWithDiff.reduce((sum, e) => sum + e.mins, 0) / packingTimesWithDiff.length
@@ -164,14 +175,14 @@ export const storeAnalyticsService = {
     );
 
     // Rating trend (last 90 days) - via shipment FK
-    const shipmentIds = await prisma.shipment.findMany({
+    const branchShipmentIds = await prisma.shipment.findMany({
       where: { storeBranchId: { in: ctx.branchIds } },
       select: { id: true },
     });
     const ratings = await prisma.marketReview.findMany({
       where: {
         createdAt: { gte: ninetyDaysAgo },
-        shipmentId: { in: shipmentIds.map((s) => s.id) },
+        shipmentId: { in: branchShipmentIds.map((s) => s.id) },
       },
       select: { createdAt: true, storeRating: true },
     });
