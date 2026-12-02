@@ -178,6 +178,9 @@ describe('Jobs: claim, pickup PIN, delivery OTP', () => {
     expect(offer).toMatchObject({ earningsUsd: 1.8, collateralUsd: 20, canClaim: false, floatShortUsd: 15, dropoff: { type: 'ADDRESS' } });
     expect(offer.dropoff.recipientPhone).toBeUndefined(); // no customer details before claiming
     expect(offer.kmToStore).toBeLessThan(2);
+    expect(offer).toMatchObject({ stage: 'OPEN', paymentType: 'PREPAID' });
+    expect(offer.blockers[0]).toMatch(/Top up \$15\.00/);
+    expect(offer.etaMinutes.total).toBeGreaterThan(offer.etaMinutes.trip);
     const claim = await request(app).post(`${api}/drivers/jobs/${job.jobId}/claim`).set(auth(driverToken));
     expect(claim.status).toBe(400);
     expect(claim.body.message).toContain('Top up your float');
@@ -195,12 +198,44 @@ describe('Jobs: claim, pickup PIN, delivery OTP', () => {
     expect(store.body.data.deliveryJob).toMatchObject({ status: 'CLAIMED', driver: { name: 'Farai Rider', vehicleReg: 'AEZ 1234' } });
   });
 
+  it('walks the trip steps: at the store, then on the way, then at the door', async () => {
+    expect((await request(app).post(`${api}/drivers/jobs/${job.jobId}/arrived`).set(auth(driverToken)).send({ at: 'DROPOFF' })).status).toBe(400);
+    const atStore = await request(app).post(`${api}/drivers/jobs/${job.jobId}/arrived`).set(auth(driverToken)).send({ at: 'STORE' });
+    expect(atStore.body.data).toMatchObject({ stage: 'AT_STORE' });
+    expect(atStore.body.data.arrivedAtStoreAt).toBeTruthy();
+  });
+
   it('collects with the store\'s 4-digit PIN only', async () => {
     expect((await request(app).post(`${api}/drivers/jobs/${job.jobId}/pickup`).set(auth(driverToken)).send({ pin: '0000' === pickupPinFor(job.jobId) ? '1111' : '0000' })).status).toBe(400);
     const ok = await request(app).post(`${api}/drivers/jobs/${job.jobId}/pickup`).set(auth(driverToken)).send({ pin: pickupPinFor(job.jobId) });
     expect(ok.body.data.status).toBe('IN_TRANSIT');
     expect((await prisma.shipment.findUniqueOrThrow({ where: { id: job.shipmentId } })).status).toBe('OUT_FOR_DELIVERY');
     expect(lastSmsTo(buyerPhone)).toContain('is on its way with Farai (AEZ 1234)');
+  });
+
+  it('sends queued GPS points; the buyer sees the driver and an ETA', async () => {
+    const now = Date.now();
+    const batch = await request(app).post(`${api}/drivers/me/location`).set(auth(driverToken)).send({
+      points: [
+        { lat: -17.812, lng: 31.046, accuracy: 30, at: new Date(now + 100).toISOString() },
+        { lat: -17.815, lng: 31.048, accuracy: 12, at: new Date(now + 500).toISOString() }, // (a phone clock slightly ahead is capped to the server's)
+      ],
+    });
+    expect(batch.body.data).toMatchObject({ accepted: 2, stale: false });
+    // An older point arriving late doesn't move the driver backwards
+    const late = await request(app).post(`${api}/drivers/me/location`).set(auth(driverToken)).send({ points: [{ lat: -17.7, lng: 31.0, at: new Date(now - 120_000).toISOString() }] });
+    expect(late.body.data.stale).toBe(true);
+    const me = await prisma.driverProfile.findUniqueOrThrow({ where: { id: driverId } });
+    expect([me.lat, me.locationAccuracyM]).toEqual([-17.815, 12]);
+
+    const order = await request(app).get(`${api}/market/orders/${job.orderId}`).set(auth(buyerToken));
+    const sh = order.body.data.shipments.find((x: { id: string }) => x.id === job.shipmentId);
+    expect(sh.tracking).toMatchObject({ driverName: 'Farai', arrived: false, position: { lat: -17.815, lng: 31.048 } });
+    expect(sh.tracking.etaMinutes).toBeGreaterThan(0);
+
+    const atDoor = await request(app).post(`${api}/drivers/jobs/${job.jobId}/arrived`).set(auth(driverToken)).send({ at: 'DROPOFF' });
+    expect(atDoor.body.data.stage).toBe('AT_DROPOFF');
+    expect(lastSmsTo(buyerPhone)).toContain('driver is outside');
   });
 
   it('hands over with the customer\'s 6-digit PIN: collateral back, fee earned, order complete', async () => {
@@ -211,6 +246,19 @@ describe('Jobs: claim, pickup PIN, delivery OTP', () => {
     expect((await prisma.marketOrder.findUniqueOrThrow({ where: { id: job.orderId } })).status).toBe('COMPLETED');
     const types = (await prisma.driverWalletEntry.findMany({ where: { deliveryJobId: job.jobId }, orderBy: { createdAt: 'asc' } })).map((e) => e.type);
     expect(types).toEqual(['COLLATERAL_LOCK', 'COLLATERAL_RELEASE', 'DELIVERY_EARNING']);
+  });
+
+  it('shows the trip with its money breakdown, and the status bar and scorecard', async () => {
+    const trips = await request(app).get(`${api}/drivers/me/trips`).set(auth(driverToken));
+    const trip = trips.body.data.items.find((t: { id: string }) => t.id === job.jobId);
+    expect(trip).toMatchObject({ outcome: 'DELIVERED', breakdown: { tripFeeUsd: 1.8, earnedUsd: 1.8, floatChangeUsd: 0, collateralUsd: 20 } });
+    expect(trip.breakdown.entries.map((e: { label: string }) => e.label)).toEqual(['Collateral locked', 'Collateral released', 'Delivery fee earned']);
+    expect(trip.onTime).toEqual({ pickup: true, delivery: true });
+
+    const sum = await request(app).get(`${api}/drivers/me/summary`).set(auth(driverToken));
+    expect(sum.body.data).toMatchObject({ isOnline: true, wallet: { floatUsd: 55, collateralUsd: 0, earningsUsd: 1.8 }, capacity: { activeJobs: 0 } });
+    expect(sum.body.data.sla).toMatchObject({ onTimePickupPct: 100, onTimeDeliveryPct: 100, delivered30d: 1 });
+    expect(sum.body.data.location.accuracyM).toBe(12);
   });
 
   it('the buyer\'s inbox has the order updates, and can be marked read', async () => {
@@ -286,8 +334,15 @@ describe('Jobs: claim, pickup PIN, delivery OTP', () => {
     const j = await readyOrder({ quantity: 1 });
     await request(app).post(`${api}/drivers/jobs/${j.jobId}/claim`).set(auth(driverToken));
     expect((await wallet()).lockedFloatUsd).toBe(10);
+    await request(app).post(`${api}/drivers/jobs/${j.jobId}/arrived`).set(auth(driverToken)).send({ at: 'STORE' });
+    // Can't clock off while holding a parcel
+    const off = await request(app).post(`${api}/drivers/me/status`).set(auth(driverToken)).send({ isOnline: false });
+    expect(off.status).toBe(400);
+    expect(off.body.message).toMatch(/Finish your trip first/);
     const rel = await request(app).post(`${api}/drivers/jobs/${j.jobId}/release`).set(auth(driverToken));
     expect(rel.body.data.status).toBe('OPEN');
+    // The next driver starts the trip from the beginning
+    expect((await prisma.deliveryJob.findUniqueOrThrow({ where: { id: j.jobId } })).arrivedAtStoreAt).toBeNull();
     expect(await wallet()).toMatchObject({ availableFloatUsd: 55, lockedFloatUsd: 0 });
     await prisma.deliveryJob.update({ where: { id: j.jobId }, data: { status: 'CANCELLED' } });
   });

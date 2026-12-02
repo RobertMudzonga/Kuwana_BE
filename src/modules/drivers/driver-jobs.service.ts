@@ -30,6 +30,7 @@ export const deliverSchema = z.object({
   /** Cash on delivery: what the driver actually received, in the order's currency */
   cashCollected: z.number().min(0).max(1_000_000).optional(),
 });
+export const arrivedSchema = z.object({ at: z.enum(['STORE', 'DROPOFF']) });
 export const failSchema = z.object({
   reason: z.enum(['NOT_HOME', 'REFUSED', 'WRONG_ADDRESS', 'OTHER']),
   note: z.string().trim().max(300).optional(),
@@ -62,10 +63,37 @@ type JobRow = Prisma.DeliveryJobGetPayload<{ include: typeof jobInclude }>;
  * What a driver sees. Before claiming: the store, the area and the money. After claiming: the full
  * drop-off address and recipient phone, which they need to deliver.
  */
-function jobDto(j: JobRow, opts: { mine: boolean; kmToStore?: number | null; codDue?: Prisma.Decimal | null; canClaim?: boolean; floatShortUsd?: number }) {
+/** Where the driver is in the trip, for the step-by-step screen */
+export type TripStage = 'OPEN' | 'TO_STORE' | 'AT_STORE' | 'TO_DROPOFF' | 'AT_DROPOFF' | 'RETURNING' | 'DELIVERED' | 'RETURNED' | 'CANCELLED';
+function stageOf(j: Pick<JobRow, 'status' | 'arrivedAtStoreAt' | 'arrivedAtDropoffAt'>): TripStage {
+  switch (j.status) {
+    case 'OPEN': case 'AWAITING_STORE': return 'OPEN';
+    case 'CLAIMED': return j.arrivedAtStoreAt ? 'AT_STORE' : 'TO_STORE';
+    case 'IN_TRANSIT': return j.arrivedAtDropoffAt ? 'AT_DROPOFF' : 'TO_DROPOFF';
+    case 'RETURNING': return 'RETURNING';
+    case 'DELIVERED': return 'DELIVERED';
+    case 'RETURNED_TO_STORE': return 'RETURNED';
+    default: return 'CANCELLED';
+  }
+}
+/** Minutes, at city speeds (about 3 min per km plus a few minutes to park) */
+const minutesFor = (km: number) => Math.round(km * 3 + 5);
+
+function jobDto(j: JobRow, opts: { mine: boolean; kmToStore?: number | null; codDue?: Prisma.Decimal | null; canClaim?: boolean; floatShortUsd?: number; blockers?: string[] }) {
   const addr = (j.dropoffAddress ?? {}) as Record<string, unknown>;
   const b = j.pickupBranch;
+  // Before claiming, drivers see roughly where the drop-off is (about 1 km), not the house
+  const approx = j.dropoffLat != null && j.dropoffLng != null ? { lat: Math.round(j.dropoffLat * 100) / 100, lng: Math.round(j.dropoffLng * 100) / 100 } : null;
+  const tripKm = j.distanceKm.toNumber();
   return {
+    stage: stageOf(j),
+    arrivedAtStoreAt: j.arrivedAtStoreAt,
+    arrivedAtDropoffAt: j.arrivedAtDropoffAt,
+    failedAt: j.failedAt,
+    returnedAt: j.returnedAt,
+    blockers: opts.blockers ?? [],
+    paymentType: j.codAmountUsd.gt(0) ? ('CASH' as const) : ('PREPAID' as const),
+    etaMinutes: { toStore: opts.kmToStore != null ? minutesFor(opts.kmToStore) : null, trip: minutesFor(tripKm), total: opts.kmToStore != null ? minutesFor(opts.kmToStore) + minutesFor(tripKm) : null },
     id: j.id,
     reference: j.reference,
     status: j.status,
@@ -80,6 +108,7 @@ function jobDto(j: JobRow, opts: { mine: boolean; kmToStore?: number | null; cod
     dropoff: {
       type: j.dropoffType,
       area: [addr.suburb, addr.city].filter(Boolean).join(', '),
+      approx,
       ...(opts.mine
         ? {
             name: j.dropoffType === 'PICKUP_POINT' ? j.pickupPoint?.name ?? null : null,
@@ -140,20 +169,26 @@ export const driverJobsService = {
       LIMIT 50`;
     const visible = rows.filter((r) => r.km <= effectiveRadiusKm(base, maxKm, Number(r.minutes_open)));
     if (!visible.length) return [];
-    const [jobs, wallet] = await Promise.all([
+    const [jobs, wallet, active] = await Promise.all([
       prisma.deliveryJob.findMany({ where: { id: { in: visible.map((r) => r.id) } }, include: jobInclude }),
       prisma.driverWallet.findUnique({ where: { driverId: d.id } }),
+      prisma.deliveryJob.count({ where: { driverId: d.id, status: { in: ['CLAIMED', 'IN_TRANSIT', 'RETURNING'] } } }),
     ]);
     const free = wallet?.availableFloatUsd ?? new Decimal(0);
     const byId = new Map(jobs.map((j) => [j.id, j]));
     const cap = d.maxParcelValueUsd;
+    const full = active >= settings.driverMaxActiveJobs;
     return visible.map((r) => byId.get(r.id)!).filter(Boolean).filter((j) => !cap || j.parcelValueUsd.lte(cap)).map((j) => {
       const short = j.collateralRequiredUsd.minus(free);
+      const blockers: string[] = [];
+      if (full) blockers.push(`You already hold ${active} job${active === 1 ? '' : 's'} (the most at once is ${settings.driverMaxActiveJobs}). Deliver one first.`);
+      if (short.gt(0)) blockers.push(`${j.codAmountUsd.gt(0) ? 'Cash job: top' : 'Top'} up $${short.toFixed(2)} of float to cover this parcel.`);
       return jobDto(j, {
         mine: false,
         kmToStore: Math.round(visible.find((r) => r.id === j.id)!.km * 10) / 10,
-        canClaim: short.lte(0),
+        canClaim: blockers.length === 0,
         floatShortUsd: short.gt(0) ? short.toNumber() : 0,
+        blockers,
       });
     });
   },
@@ -205,7 +240,7 @@ export const driverJobsService = {
         jobId, memo: `Collateral for ${job.reference}`,
         insufficient: `Top up your float: this parcel needs $${job.collateralRequiredUsd.toFixed(2)} free`,
       });
-      await tx.deliveryJob.update({ where: { id: jobId }, data: { status: 'CLAIMED', driverId: d.id, claimedAt: new Date(), pinAttempts: 0 } });
+      await tx.deliveryJob.update({ where: { id: jobId }, data: { status: 'CLAIMED', driverId: d.id, claimedAt: new Date(), pinAttempts: 0, arrivedAtStoreAt: null, arrivedAtDropoffAt: null } });
       await tx.shipment.update({ where: { id: job.shipmentId }, data: { driverId: userId } });
     });
     return this.get(userId, jobId);
@@ -218,7 +253,7 @@ export const driverJobsService = {
       const job = await lockOwnedJob(tx, jobId, d.id);
       if (job.status !== 'CLAIMED') throw new BadRequestError('You can only hand back a job before picking it up');
       await moveWallet(tx, d.id, 'COLLATERAL_RELEASE', { available: job.collateralRequiredUsd, locked: job.collateralRequiredUsd.negated() }, { jobId, memo: `Handed back ${job.reference}` });
-      await tx.deliveryJob.update({ where: { id: jobId }, data: { status: 'OPEN', driverId: null, claimedAt: null, broadcastAt: new Date() } });
+      await tx.deliveryJob.update({ where: { id: jobId }, data: { status: 'OPEN', driverId: null, claimedAt: null, broadcastAt: new Date(), arrivedAtStoreAt: null } });
       await tx.shipment.update({ where: { id: job.shipmentId }, data: { driverId: null } });
     });
     await this.broadcast(jobId, 0);
@@ -233,13 +268,35 @@ export const driverJobsService = {
       if (!job) throw new NotFoundError('Job');
       if (job.status !== 'CLAIMED' || !job.driverId) throw new BadRequestError('Only a job a driver has claimed but not collected can be taken off them');
       await moveWallet(tx, job.driverId, 'COLLATERAL_RELEASE', { available: job.collateralRequiredUsd, locked: job.collateralRequiredUsd.negated() }, { jobId, memo: `Taken off you by Kuwana: ${job.reference}` });
-      await tx.deliveryJob.update({ where: { id: jobId }, data: { status: 'OPEN', driverId: null, claimedAt: null, broadcastAt: new Date() } });
+      await tx.deliveryJob.update({ where: { id: jobId }, data: { status: 'OPEN', driverId: null, claimedAt: null, broadcastAt: new Date(), arrivedAtStoreAt: null } });
       await tx.shipment.update({ where: { id: job.shipmentId }, data: { driverId: null } });
       return { phone: job.driver?.user.phone, reference: job.reference };
     });
     await safeSms(out.phone, `Kuwana: job ${out.reference} was given to another driver (${note}). Your float is unlocked.`);
     await this.broadcast(jobId, 0);
     return { id: jobId, status: 'OPEN' as const };
+  },
+
+  /** "I'm at the store" / "I'm at the drop-off": tells the store or buyer, and moves the trip screen on */
+  async arrived(userId: string, jobId: string, at: 'STORE' | 'DROPOFF') {
+    const d = await driversService.requireApproved(userId);
+    const job = await prisma.deliveryJob.findUnique({ where: { id: jobId }, include: { pickupBranch: { select: { name: true } }, shipment: { select: { reference: true, orderId: true } } } });
+    if (!job || job.driverId !== d.id) throw new NotFoundError('Job');
+    const now = new Date();
+    if (at === 'STORE') {
+      if (job.status !== 'CLAIMED') throw new BadRequestError('You have already collected this parcel');
+      if (!job.arrivedAtStoreAt) await prisma.deliveryJob.update({ where: { id: jobId }, data: { arrivedAtStoreAt: now } });
+    } else {
+      if (job.status !== 'IN_TRANSIT') throw new BadRequestError('Collect the parcel from the store first');
+      if (!job.arrivedAtDropoffAt) {
+        await prisma.deliveryJob.update({ where: { id: jobId }, data: { arrivedAtDropoffAt: now } });
+        if (job.dropoffType === 'ADDRESS') {
+          await safeSms(job.recipientPhone, `Your Kuwana driver is outside with parcel ${job.shipment.reference}. Have your 6-digit PIN ready.`);
+          await notifyOrderOwner(job.shipment.orderId, 'Your driver is here', `Parcel ${job.shipment.reference} is at your door. Have your 6-digit PIN ready.`);
+        }
+      }
+    }
+    return this.get(userId, jobId);
   },
 
   /** At the store counter: the store's 4-digit PIN proves the handover */

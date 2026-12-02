@@ -3,6 +3,7 @@ import { createApp } from '../src/app';
 import prisma from '../src/lib/prisma';
 import { generateAccessToken } from '../src/middleware/auth.middleware';
 import { setPayoutProvider } from '../src/modules/disbursements/disbursements.service';
+import { buyBoxService } from '../src/modules/catalog/buybox.service';
 
 /**
  * Buyer extras: editing addresses, saving catalog products, wallet withdrawals through the payout queue,
@@ -14,7 +15,7 @@ const stamp = Date.now();
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 const created: string[] = [];
 
-async function person(label: string, role: 'USER' | 'ADMIN', extra: Record<string, unknown> = {}) {
+async function person(label: string, role: 'USER' | 'ADMIN' | 'SELLER', extra: Record<string, unknown> = {}) {
   const email = `extras_${label}_${stamp}@kuwana.test`;
   const u = await prisma.user.create({ data: { email, passwordHash: 'x', role, profile: { create: { fullName: `Extras ${label}` } }, ...extra } });
   created.push(u.id);
@@ -25,9 +26,32 @@ let buyer: { id: string; token: string };
 let admin: { id: string; token: string };
 const phone = `+26377${String(stamp).slice(-7)}`;
 
+/** Our own store, product and parcel, so the tests don't depend on demo data */
+const fx = { cityId: '', categoryId: '', productId: '', productSlug: '', sellerId: '', sellerSlug: '', offerId: '', orderId: '', shipmentId: '' };
+const ALL_DAY = Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => [d, [['00:00', '23:59']]]));
+
 beforeAll(async () => {
   buyer = await person('buyer', 'USER');
   admin = await person('admin', 'ADMIN');
+  const owner = await person('owner', 'SELLER');
+  fx.cityId = (await prisma.city.create({ data: { name: `Ex City ${stamp}`, slug: `ex-city-${stamp}`, province: 'Test', zone: 'METRO', lat: -17.8, lng: 31.04 } })).id;
+  fx.categoryId = (await prisma.category.create({ data: { name: 'Ex Cat', slug: `ex-cat-${stamp}`, commissionRate: 10 } })).id;
+  const product = await prisma.product.create({ data: { sku: `EX${stamp}`, slug: `ex-kettle-${stamp}`, title: 'Ex Kettle', categoryId: fx.categoryId } });
+  [fx.productId, fx.productSlug] = [product.id, product.slug];
+  const seller = await prisma.sellerProfile.create({ data: { userId: owner.id, businessName: `Ex Store ${stamp}`, slug: `ex-store-${stamp}`, kycStatus: 'APPROVED' } });
+  [fx.sellerId, fx.sellerSlug] = [seller.id, seller.slug];
+  const branch = await prisma.storeBranch.create({ data: { sellerId: seller.id, code: `EX-${stamp}`, name: 'Ex Branch', cityId: fx.cityId, address: 'x', lat: -17.8, lng: 31.04, operatingHours: ALL_DAY } });
+  fx.offerId = (await prisma.offer.create({ data: { productId: product.id, sellerId: seller.id, storeBranchId: branch.id, priceUsd: 25, stockQty: 4, fulfilmentType: 'SELLER_FULFILLED' } })).id;
+  await buyBoxService.recomputeProduct(product.id);
+  const order = await prisma.marketOrder.create({
+    data: {
+      reference: `EX${stamp}`, userId: buyer.id, status: 'COMPLETED', paymentStatus: 'PAID', paymentMethod: 'CARD', paymentCurrency: 'USD', lockedExchangeRate: 1,
+      deliveryMode: 'DELIVERY', deliveryAddress: {}, destinationCityId: fx.cityId, recipientName: 'Ex Buyer', recipientPhone: phone,
+      itemsSubtotalUsd: 25, totalUsd: 25, totalZwg: 0, amountDue: 25,
+    },
+  });
+  fx.orderId = order.id;
+  fx.shipmentId = (await prisma.shipment.create({ data: { orderId: order.id, reference: `EX${stamp}-1`, sequence: 1, sourceType: 'SELLER_FULFILLED', tier: 'STORE_DELIVERY', status: 'DELIVERED', etaMinDays: 0, etaMaxDays: 0, sellerId: seller.id, storeBranchId: branch.id } })).id;
 });
 
 afterAll(async () => {
@@ -39,6 +63,11 @@ afterAll(async () => {
     await tx.$executeRaw`SELECT set_config('kuwana.ledger_maintenance', 'on', true)`;
     await tx.ledgerEntry.deleteMany({ where: { userId: { in: created } } });
   });
+  await prisma.marketOrder.deleteMany({ where: { id: fx.orderId } });
+  await prisma.product.deleteMany({ where: { id: fx.productId } });
+  await prisma.sellerProfile.deleteMany({ where: { id: fx.sellerId } });
+  await prisma.category.deleteMany({ where: { id: fx.categoryId } });
+  await prisma.city.deleteMany({ where: { id: fx.cityId } });
   await prisma.user.deleteMany({ where: { id: { in: created } } });
   await prisma.$disconnect();
 });
@@ -67,7 +96,7 @@ describe('Saved addresses', () => {
 
 describe('Saved products', () => {
   it('saves, lists and removes catalog products', async () => {
-    const product = await prisma.product.findFirstOrThrow({ where: { status: 'ACTIVE', inStock: true } });
+    const product = await prisma.product.findUniqueOrThrow({ where: { id: fx.productId } });
     expect((await request(app).post(`${api}/favourites/products`).set(auth(buyer.token)).send({ productId: product.id })).status).toBe(201);
     // Saving twice is fine
     expect((await request(app).post(`${api}/favourites/products`).set(auth(buyer.token)).send({ productId: product.id })).status).toBe(201);
@@ -146,7 +175,7 @@ describe('Wallet withdrawals and the payout queue', () => {
 
 describe('Store pages and review moderation', () => {
   it('shows a store with its branches, products at its own prices and reviews', async () => {
-    const seller = await prisma.sellerProfile.findFirstOrThrow({ where: { kycStatus: 'APPROVED', offers: { some: { isActive: true, stockQty: { gt: 0 } } } } });
+    const seller = await prisma.sellerProfile.findUniqueOrThrow({ where: { id: fx.sellerId } });
     const page = await request(app).get(`${api}/sellers/${seller.slug}`);
     expect(page.status).toBe(200);
     expect(Array.isArray(page.body.data.branches)).toBe(true);
@@ -163,10 +192,9 @@ describe('Store pages and review moderation', () => {
   });
 
   it('admins browse store reviews and hide one; the store’s rating follows', async () => {
-    const seller = await prisma.sellerProfile.findFirstOrThrow({ where: { kycStatus: 'APPROVED' } });
-    // A 1-star review written straight to the table for a parcel nobody has rated
-    const reviewed = (await prisma.marketReview.findMany({ select: { shipmentId: true } })).map((r) => r.shipmentId);
-    const shipment = await prisma.shipment.findFirstOrThrow({ where: { id: { notIn: reviewed } } });
+    const seller = await prisma.sellerProfile.findUniqueOrThrow({ where: { id: fx.sellerId } });
+    // A 1-star review written straight to the table for our delivered parcel
+    const shipment = await prisma.shipment.findUniqueOrThrow({ where: { id: fx.shipmentId } });
     const review = await prisma.marketReview.create({
       data: { shipmentId: shipment.id, orderId: shipment.orderId, userId: buyer.id, sellerId: seller.id, storeRating: 1, comment: `Rude staff ${stamp}` },
     });

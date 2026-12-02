@@ -12,6 +12,11 @@ export default async function teardown() {
     await prisma.$executeRaw`DELETE FROM notifications n WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = n.user_id)`;
     await prisma.$executeRaw`DELETE FROM product_favourites f WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = f.user_id) OR NOT EXISTS (SELECT 1 FROM products p WHERE p.id = f.product_id)`;
     await prisma.$executeRaw`DELETE FROM ops_alerts a WHERE a.kind = 'DELIVERY' AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.id = a.subject_id)`;
+    // Watch tests alert every admin, including real ones in this dev database; drop the alerts this run sent
+    const started = process.env.TEST_RUN_STARTED_AT;
+    if (started) {
+      await prisma.$executeRaw`DELETE FROM notifications n WHERE n.created_at >= ${new Date(started)} AND n.data->>'type' = 'OPS_ALERT'`;
+    }
   } finally {
     await prisma.$disconnect();
   }

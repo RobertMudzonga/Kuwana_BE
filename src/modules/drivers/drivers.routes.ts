@@ -9,7 +9,8 @@ import { successResponse, createdResponse } from '../../lib/response';
 import {
   driversService, applySchema, statusSchema, depositSchema, withdrawSchema, decideSchema, rejectSchema, adjustSchema, paidSchema, capSchema,
 } from './drivers.service';
-import { driverJobsService, pickupSchema, deliverSchema, failSchema } from './driver-jobs.service';
+import { driverJobsService, pickupSchema, deliverSchema, failSchema, arrivedSchema } from './driver-jobs.service';
+import { driverWorkspaceService, locationBatchSchema, tripsQuerySchema } from './driver-workspace.service';
 
 /**
  * Gig drivers (/drivers/*): onboarding, online status and location, the collateral float wallet,
@@ -60,6 +61,16 @@ router.post('/apply', validate(applySchema), auditLog({ action: 'DRIVER_KYC_UPDA
 router.post('/me/status', validate(statusSchema), async (req: Request, res: Response) => {
   successResponse(res, await driversService.setStatus(req.user!.sub, req.body));
 });
+router.get('/me/summary', async (req: Request, res: Response) => {
+  successResponse(res, await driverWorkspaceService.summary(req.user!.sub));
+});
+/** GPS pings, batched: the app queues them while there's no signal and sends them when it reconnects */
+router.post('/me/location', validate(locationBatchSchema), async (req: Request, res: Response) => {
+  successResponse(res, await driverWorkspaceService.location(req.user!.sub, req.body));
+});
+router.get('/me/trips', validate(tripsQuerySchema, 'query'), async (req: Request, res: Response) => {
+  successResponse(res, await driverWorkspaceService.trips(req.user!.sub, req.query as never));
+});
 router.get('/me/wallet', async (req: Request, res: Response) => {
   successResponse(res, await driversService.walletHistory(req.user!.sub));
 });
@@ -84,6 +95,9 @@ router.post('/jobs/:id/claim', async (req: Request, res: Response) => {
 });
 router.post('/jobs/:id/release', async (req: Request, res: Response) => {
   successResponse(res, await driverJobsService.release(req.user!.sub, req.params.id), 'Job handed back');
+});
+router.post('/jobs/:id/arrived', validate(arrivedSchema), async (req: Request, res: Response) => {
+  successResponse(res, await driverJobsService.arrived(req.user!.sub, req.params.id, req.body.at));
 });
 router.post('/jobs/:id/pickup', codeCheckLimiter, validate(pickupSchema), async (req: Request, res: Response) => {
   successResponse(res, await driverJobsService.pickup(req.user!.sub, req.params.id, req.body.pin), 'Collected');

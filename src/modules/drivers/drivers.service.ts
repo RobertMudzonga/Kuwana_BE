@@ -150,6 +150,10 @@ export const driversService = {
     const now = new Date();
     const hasLocation = input.lat !== undefined || (p.lat != null && p.locationUpdatedAt && now.getTime() - p.locationUpdatedAt.getTime() < LOCATION_FRESH_MS);
     if (input.isOnline && !hasLocation) throw new BadRequestError('Share your location to go online');
+    if (input.isOnline === false && p.isOnline) {
+      const holding = await prisma.deliveryJob.count({ where: { driverId: p.id, status: { in: ['CLAIMED', 'IN_TRANSIT', 'RETURNING'] } } });
+      if (holding) throw new BadRequestError('Finish your trip first: deliver the parcels you hold, take them back to the store, or hand back jobs you haven’t collected');
+    }
     const updated = await prisma.driverProfile.update({
       where: { id: p.id },
       data: {

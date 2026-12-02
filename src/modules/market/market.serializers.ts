@@ -6,6 +6,35 @@ import type { QuoteDto } from './market.schema';
 
 const Decimal = Prisma.Decimal;
 
+/** Driver position counts as live for this long after their last GPS ping */
+const TRACKING_FRESH_MS = 5 * 60_000;
+
+/** Where the driver is and when they should arrive, while the parcel is on its way (straight-line distance, city speed) */
+function liveTracking(j: {
+  status: string; pickedUpAt: Date | null; arrivedAtDropoffAt: Date | null; dropoffLat: number | null; dropoffLng: number | null;
+  driver: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null; vehicleClass: string; vehicleReg: string | null; user: { profile: { fullName: string } | null } } | null;
+} | null | undefined) {
+  if (!j || j.status !== 'IN_TRANSIT' || !j.driver) return null;
+  const d = j.driver;
+  const first = d.user.profile?.fullName.split(' ')[0] ?? 'Your driver';
+  const fresh = d.lat != null && d.lng != null && d.locationUpdatedAt && Date.now() - d.locationUpdatedAt.getTime() < TRACKING_FRESH_MS;
+  let etaMinutes: number | null = null;
+  if (fresh && j.dropoffLat != null && j.dropoffLng != null) {
+    const R = 6371;
+    const dLat = ((j.dropoffLat - d.lat!) * Math.PI) / 180;
+    const dLng = ((j.dropoffLng - d.lng!) * Math.PI) / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos((d.lat! * Math.PI) / 180) * Math.cos((j.dropoffLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    const km = 2 * R * Math.asin(Math.sqrt(a)) * 1.3; // roads are longer than the straight line
+    etaMinutes = Math.max(1, Math.round(km * 3 + 2));
+  }
+  return {
+    driverName: first, vehicleClass: d.vehicleClass, vehicleReg: d.vehicleReg,
+    arrived: !!j.arrivedAtDropoffAt,
+    position: fresh ? { lat: d.lat!, lng: d.lng!, at: d.locationUpdatedAt } : null,
+    etaMinutes: j.arrivedAtDropoffAt ? 0 : etaMinutes,
+  };
+}
+
 export function toQuoteDto(p: Priced, dto: QuoteDto) {
   const r = p.rate;
   const lineByOffer = new Map(p.lines.map((l) => [l.offer.id, l]));
@@ -85,7 +114,12 @@ export const marketOrderInclude = {
       seller: { select: { businessName: true } },
       dispatchCity: { select: { name: true } },
       storeBranch: { select: { name: true, landmark: true, suburb: { select: { name: true } }, city: { select: { name: true } } } },
-      deliveryJob: { select: { status: true, reference: true } },
+      deliveryJob: {
+        select: {
+          status: true, reference: true, pickedUpAt: true, arrivedAtDropoffAt: true, dropoffLat: true, dropoffLng: true,
+          driver: { select: { lat: true, lng: true, locationUpdatedAt: true, vehicleClass: true, vehicleReg: true, user: { select: { profile: { select: { fullName: true } } } } } },
+        },
+      },
     },
   },
   pickupPoint: { select: { id: true, code: true, name: true, address: true, operatingHours: true } },
@@ -155,7 +189,8 @@ export function toMarketOrderDto(o: OrderWithRelations, payment: Payment | null)
       etaMinutes: s.etaMinutes,
       /** Store runs: expected at the door (from confirmation) */
       estimatedAt: s.etaMinutes !== null && o.confirmedAt ? new Date(o.confirmedAt.getTime() + s.etaMinutes * 60_000) : null,
-      deliveryJob: s.deliveryJob,
+      deliveryJob: s.deliveryJob ? { status: s.deliveryJob.status, reference: s.deliveryJob.reference } : null,
+      tracking: liveTracking(s.deliveryJob),
       sourceType: s.sourceType,
       fee: m(s.feeUsd),
       etaMinDays: s.etaMinDays,

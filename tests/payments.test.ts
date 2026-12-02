@@ -1,7 +1,16 @@
 import request from 'supertest';
 import { createApp } from '../src/app';
+import prisma from '../src/lib/prisma';
 
 const app = createApp();
+
+const email = `paytest_${Date.now()}@sosaconnect.zw`;
+
+afterAll(async () => {
+  // Remove the account the refund test registers, so runs don't pile up "Pay Tester" users
+  await prisma.user.deleteMany({ where: { email } });
+  await prisma.$disconnect();
+});
 
 describe('Payments API', () => {
   it('rejects payment initiation without auth', async () => {
@@ -45,7 +54,7 @@ describe('Payments API', () => {
     const reg = await request(app)
       .post('/api/v1/auth/register')
       .send({
-        email: `paytest_${Date.now()}@sosaconnect.zw`,
+        email,
         password: 'Test@1234!',
         fullName: 'Pay Tester',
         role: 'USER',

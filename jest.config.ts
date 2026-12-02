@@ -22,6 +22,7 @@ const config: Config = {
   verbose: true,
   testTimeout: 30000,
   // Removes reviews, inbox entries and alerts left pointing at deleted test rows
+  globalSetup: '<rootDir>/tests/helpers/setup.ts',
   globalTeardown: '<rootDir>/tests/helpers/teardown.ts',
   setupFilesAfterEnv: ['<rootDir>/tests/helpers/audit-reason.ts'],
 };
